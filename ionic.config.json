@@ -1,0 +1,7 @@
+{
+  "name": "temp-lift-log",
+  "integrations": {
+    "capacitor": {}
+  },
+  "type": "vue-vite"
+}

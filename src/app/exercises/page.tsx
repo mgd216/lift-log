@@ -7,11 +7,11 @@ import {
   Activity, Calendar, BarChart2 
 } from "lucide-react";
 
-const BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core"];
-const CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight"];
+const BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio", "olympic", "other", "full body"];
+const CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio", "olympic", "other"];
 
-const AVAILABLE_BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio"];
-const AVAILABLE_CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio"];
+const AVAILABLE_BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio", "olympic", "other", "full body"];
+const AVAILABLE_CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio", "olympic", "other"];
 
 export default function ExercisesPage() {
   const { 
@@ -239,11 +239,24 @@ export default function ExercisesPage() {
               onClick={() => openExerciseDetail(ex)}
               className="flex w-full items-center justify-between p-4 hover:bg-zinc-900/50 text-left transition"
             >
-              <div>
-                <h3 className="font-bold text-white text-sm">{ex.name}</h3>
-                <p className="text-xs text-zinc-400 mt-1 uppercase tracking-wider font-semibold text-[10px]">
-                  {capitalize(ex.body_part)} • {capitalize(ex.category)}
-                </p>
+              <div className="flex items-center">
+                {ex.icon_url ? (
+                  <img 
+                    src={ex.icon_url} 
+                    alt="" 
+                    className="w-11 h-11 rounded-lg bg-zinc-850 object-contain mr-3.5 border border-zinc-800/80" 
+                  />
+                ) : (
+                  <div className="w-11 h-11 rounded-lg bg-zinc-850 border border-zinc-800/80 flex items-center justify-center text-white font-black text-lg uppercase mr-3.5">
+                    {ex.name.charAt(0)}
+                  </div>
+                )}
+                <div>
+                  <h3 className="font-bold text-white text-sm">{ex.name}</h3>
+                  <p className="text-xs text-zinc-400 mt-1 uppercase tracking-wider font-semibold text-[10px]">
+                    {capitalize(ex.body_part)} • {capitalize(ex.category)}
+                  </p>
+                </div>
               </div>
               <ChevronRight className="h-4 w-4 text-zinc-600" />
             </button>
@@ -325,15 +338,28 @@ export default function ExercisesPage() {
         <div className="fixed inset-0 z-45 flex flex-col bg-zinc-950 p-0 sm:inset-y-6 sm:mx-auto sm:max-w-lg sm:rounded-2xl sm:border sm:border-zinc-800 sm:shadow-2xl overflow-hidden">
           {/* Header */}
           <header className="border-b border-zinc-900 bg-zinc-900/50 p-4 flex items-center justify-between">
-            <div>
-              <h3 className="font-black text-white text-base leading-snug">{selectedExercise.name}</h3>
-              <div className="flex gap-1.5 mt-1">
-                <span className="rounded-full bg-blue-500/10 px-2.5 py-0.5 text-[9px] font-black text-blue-400 uppercase tracking-wider">
-                  {selectedExercise.body_part}
-                </span>
-                <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 text-[9px] font-black text-purple-400 uppercase tracking-wider">
-                  {selectedExercise.category}
-                </span>
+            <div className="flex items-center gap-3">
+              {selectedExercise.icon_url ? (
+                <img 
+                  src={selectedExercise.icon_url} 
+                  alt="" 
+                  className="w-12 h-12 rounded-lg bg-zinc-850 object-contain border border-zinc-800/80" 
+                />
+              ) : (
+                <div className="w-12 h-12 rounded-lg bg-zinc-850 border border-zinc-800/80 flex items-center justify-center text-white font-black text-xl uppercase">
+                  {selectedExercise.name.charAt(0)}
+                </div>
+              )}
+              <div>
+                <h3 className="font-black text-white text-base leading-snug">{selectedExercise.name}</h3>
+                <div className="flex gap-1.5 mt-1">
+                  <span className="rounded-full bg-blue-500/10 px-2.5 py-0.5 text-[9px] font-black text-blue-400 uppercase tracking-wider">
+                    {selectedExercise.body_part}
+                  </span>
+                  <span className="rounded-full bg-purple-500/10 px-2.5 py-0.5 text-[9px] font-black text-purple-400 uppercase tracking-wider">
+                    {selectedExercise.category}
+                  </span>
+                </div>
               </div>
             </div>
             <button

@@ -10,11 +10,11 @@ interface ExerciseDbModalProps {
   onDismiss: () => void;
 }
 
-const BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core"];
-const CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight"];
+const BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio", "olympic", "other", "full body"];
+const CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio", "olympic", "other"];
 
-const AVAILABLE_BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio"];
-const AVAILABLE_CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio"];
+const AVAILABLE_BODY_PARTS = ["chest", "back", "legs", "shoulders", "arms", "core", "cardio", "olympic", "other", "full body"];
+const AVAILABLE_CATEGORIES = ["barbell", "dumbbell", "machine", "cables", "bodyweight", "cardio", "olympic", "other"];
 
 export default function ExerciseDbModal({
   isOpen,
@@ -138,11 +138,24 @@ export default function ExerciseDbModal({
               onClick={() => onSelect(ex)}
               className="flex w-full items-center justify-between rounded-xl bg-zinc-900/30 p-3.5 border border-zinc-900/50 hover:bg-zinc-900 hover:border-zinc-800 text-left transition"
             >
-              <div>
-                <h4 className="font-semibold text-white">{ex.name}</h4>
-                <p className="text-xs text-zinc-400 mt-1">
-                  {capitalize(ex.body_part)} • {capitalize(ex.category)}
-                </p>
+              <div className="flex items-center">
+                {ex.icon_url ? (
+                  <img 
+                    src={ex.icon_url} 
+                    alt="" 
+                    className="w-10 h-10 rounded bg-zinc-850 object-contain mr-3 border border-zinc-800/80" 
+                  />
+                ) : (
+                  <div className="w-10 h-10 rounded bg-zinc-850 border border-zinc-800/80 flex items-center justify-center text-white font-black text-[15px] uppercase mr-3">
+                    {ex.name.charAt(0)}
+                  </div>
+                )}
+                <div>
+                  <h4 className="font-semibold text-white text-sm">{ex.name}</h4>
+                  <p className="text-xs text-zinc-400 mt-1 uppercase tracking-wider font-semibold text-[10px]">
+                    {capitalize(ex.body_part)} • {capitalize(ex.category)}
+                  </p>
+                </div>
               </div>
               <ChevronRight className="h-4 w-4 text-zinc-600" />
             </button>

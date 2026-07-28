@@ -43,6 +43,7 @@ export interface Exercise {
   name: string;
   category: string;
   body_part: string;
+  icon_url?: string;
 }
 
 export interface TemplateSet {
@@ -261,30 +262,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [activeWorkout]);
 
   const loadLocalFallbackData = useCallback(() => {
-    // Seeding mock measurements if offline/unsigned
     const savedMeasures = localStorage.getItem("measurements");
     if (savedMeasures) {
       setMeasurements(JSON.parse(savedMeasures));
     } else {
-      const nowStr = (offsetDays: number) => {
-        const d = new Date();
-        d.setDate(d.getDate() - offsetDays);
-        return d.toISOString();
-      };
-      const seeded = [
-        { id: "1", user_id: null, measurement_type: "Weight", value: 185.4, measured_at: nowStr(15) },
-        { id: "2", user_id: null, measurement_type: "Weight", value: 184.2, measured_at: nowStr(10) },
-        { id: "3", user_id: null, measurement_type: "Weight", value: 183.1, measured_at: nowStr(5) },
-        { id: "4", user_id: null, measurement_type: "Weight", value: 182.5, measured_at: nowStr(0) },
-        { id: "5", user_id: null, measurement_type: "Body Fat", value: 16.5, measured_at: nowStr(15) },
-        { id: "6", user_id: null, measurement_type: "Body Fat", value: 16.2, measured_at: nowStr(10) },
-        { id: "7", user_id: null, measurement_type: "Body Fat", value: 15.9, measured_at: nowStr(5) },
-        { id: "8", user_id: null, measurement_type: "Body Fat", value: 15.6, measured_at: nowStr(0) },
-        { id: "9", user_id: null, measurement_type: "Biceps (L)", value: 14.5, measured_at: nowStr(15) },
-        { id: "10", user_id: null, measurement_type: "Biceps (L)", value: 14.7, measured_at: nowStr(0) }
-      ];
-      setMeasurements(seeded);
-      localStorage.setItem("measurements", JSON.stringify(seeded));
+      setMeasurements([]);
     }
 
     const savedHistory = localStorage.getItem("history");
@@ -306,15 +288,23 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const syncUserData = useCallback(async (uid: string) => {
     try {
-      // 1. Fetch custom exercises
+      // 1. Fetch global exercises from Firestore
+      const globalExSnap = await getDocs(collection(db, "exercises"));
+      const globalExs: Exercise[] = [];
+      globalExSnap.forEach((doc) => {
+        globalExs.push(doc.data() as Exercise);
+      });
+      const baseExercises = globalExs.length > 0 ? globalExs : GLOBAL_DEFAULT_EXERCISES;
+
+      // 2. Fetch custom exercises
       const exSnap = await getDocs(collection(db, "users", uid, "exercises"));
       const userExs: Exercise[] = [];
       exSnap.forEach((doc) => {
         userExs.push(doc.data() as Exercise);
       });
-      setExercises([...GLOBAL_DEFAULT_EXERCISES, ...userExs]);
+      setExercises([...baseExercises, ...userExs]);
 
-      // 2. Fetch templates
+      // 3. Fetch templates
       const tempSnap = await getDocs(collection(db, "users", uid, "templates"));
       const userTemps: WorkoutTemplate[] = [];
       tempSnap.forEach((doc) => {
@@ -322,7 +312,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       });
       setTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]);
 
-      // 3. Fetch workout logs (history) ordered by start_time desc
+      // 4. Fetch workout logs (history) ordered by start_time desc
       const histSnap = await getDocs(collection(db, "users", uid, "workout_logs"));
       const userHist: WorkoutLog[] = [];
       histSnap.forEach((doc) => {

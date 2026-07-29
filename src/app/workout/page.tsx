@@ -1,14 +1,51 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { useWorkout, SetType, WorkoutTemplate, WorkoutLog, Exercise, SetLog, TemplateSet } from "@/context/WorkoutContext";
-import { 
-  Dumbbell, Pin, FileText, Calculator, Trash2, CheckSquare, Square, 
-  X, Plus, Edit3, Trash 
+import { useWorkout, SetType, WorkoutTemplate, WorkoutLog, Exercise, SetLog, TemplateSet, TemplateExercise } from "@/context/WorkoutContext";
+import {
+  Dumbbell, Pin, FileText, Calculator, Trash2, CheckSquare, Square,
+  X, Plus, Edit3, Trash
 } from "lucide-react";
 import ExerciseDbModal from "@/components/ExerciseDbModal";
 import PlateCalculatorModal from "@/components/PlateCalculatorModal";
 import TemplateEditorModal from "@/components/TemplateEditorModal";
+
+const checkIfTemplateChanged = (template: WorkoutTemplate, active: WorkoutLog): boolean => {
+  // Group active sets by exercise in order of occurrence
+  const activeGroups: { exercise_id: string; sets: SetLog[] }[] = [];
+  active.sets.forEach((set) => {
+    let grp = activeGroups.find((g) => g.exercise_id === set.exercise_id);
+    if (!grp) {
+      grp = { exercise_id: set.exercise_id, sets: [] };
+      activeGroups.push(grp);
+    }
+    grp.sets.push(set);
+  });
+
+  if (activeGroups.length !== template.exercises.length) return true;
+
+  for (let i = 0; i < template.exercises.length; i++) {
+    const tEx = template.exercises[i];
+    const aEx = activeGroups[i];
+
+    if (tEx.exercise_id !== aEx.exercise_id) return true;
+    if (tEx.sets.length !== aEx.sets.length) return true;
+
+    for (let j = 0; j < tEx.sets.length; j++) {
+      const tSet = tEx.sets[j];
+      const aSet = aEx.sets[j];
+
+      if (
+        tSet.set_type !== aSet.set_type ||
+        tSet.weight !== aSet.weight ||
+        tSet.reps !== aSet.reps
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
 
 export default function WorkoutPage() {
   const {
@@ -41,6 +78,8 @@ export default function WorkoutPage() {
   const [showSaveTemplatePrompt, setShowSaveTemplatePrompt] = useState(false);
   const [newSavedTemplateName, setNewSavedTemplateName] = useState("");
   const [completedWorkoutCache, setCompletedWorkoutCache] = useState<WorkoutLog | null>(null);
+  const [showTemplateChangedPrompt, setShowTemplateChangedPrompt] = useState(false);
+  const [startingTemplateCache, setStartingTemplateCache] = useState<WorkoutTemplate | null>(null);
 
   // Pinned / Session note editors
   const [noteModalOpen, setNoteModalOpen] = useState(false);
@@ -69,9 +108,9 @@ export default function WorkoutPage() {
   // Group sets by exercise for rendering
   const activeExercisesGrouped = useMemo(() => {
     if (!activeWorkout) return [];
-    
+
     const exerciseMap: Record<string, { exercise: Exercise; sets: SetLog[] }> = {};
-    
+
     activeWorkout.sets.forEach((set) => {
       if (!exerciseMap[set.exercise_id]) {
         const exercise = exercises.find((ex) => ex.id === set.exercise_id);
@@ -190,17 +229,42 @@ export default function WorkoutPage() {
   const handleFinishWorkout = () => {
     if (activeWorkout) {
       setCompletedWorkoutCache(JSON.parse(JSON.stringify(activeWorkout)));
-      setNewSavedTemplateName("");
-      setShowSaveTemplatePrompt(true);
+      
+      const startingTemp = activeWorkout.routine_id
+        ? templates.find(t => t.id === activeWorkout.routine_id)
+        : null;
+
+      if (startingTemp) {
+        const changed = checkIfTemplateChanged(startingTemp, activeWorkout);
+        if (changed) {
+          setStartingTemplateCache(startingTemp);
+          setShowTemplateChangedPrompt(true);
+        } else {
+          // If starting template didn't change, just finish workout directly
+          finishWorkout();
+        }
+      } else {
+        // No starting template, show default save-as-template dialog
+        setNewSavedTemplateName("");
+        setShowSaveTemplatePrompt(true);
+      }
     }
   };
 
-  const saveWorkoutAsTemplate = async () => {
-    if (completedWorkoutCache && newSavedTemplateName.trim()) {
-      const grouped: Record<string, TemplateSet[]> = {};
-      completedWorkoutCache.sets.forEach((set: SetLog) => {
-        if (!grouped[set.exercise_id]) grouped[set.exercise_id] = [];
-        grouped[set.exercise_id].push({
+  const handleUpdateExistingTemplate = async () => {
+    if (completedWorkoutCache && startingTemplateCache) {
+      const exercisesList: TemplateExercise[] = [];
+      completedWorkoutCache.sets.forEach((set) => {
+        let ex = exercisesList.find((e) => e.exercise_id === set.exercise_id);
+        if (!ex) {
+          ex = {
+            id: crypto.randomUUID(),
+            exercise_id: set.exercise_id,
+            sets: [],
+          };
+          exercisesList.push(ex);
+        }
+        ex.sets.push({
           id: crypto.randomUUID(),
           set_type: set.set_type,
           weight: set.weight,
@@ -209,11 +273,54 @@ export default function WorkoutPage() {
         });
       });
 
-      const exercisesList = Object.entries(grouped).map(([exId, sets]) => ({
-        id: crypto.randomUUID(),
-        exercise_id: exId,
-        sets,
-      }));
+      await createOrUpdateTemplate({
+        id: startingTemplateCache.id,
+        name: startingTemplateCache.name,
+        notes: startingTemplateCache.notes || "Updated from logger",
+        exercises: exercisesList,
+      });
+    }
+
+    setShowTemplateChangedPrompt(false);
+    setStartingTemplateCache(null);
+    await finishWorkout();
+    setCompletedWorkoutCache(null);
+  };
+
+  const handleTransitionToSaveNew = () => {
+    setShowTemplateChangedPrompt(false);
+    setNewSavedTemplateName(startingTemplateCache ? `${startingTemplateCache.name} (Copy)` : "");
+    setShowSaveTemplatePrompt(true);
+  };
+
+  const handleFinishWithoutSave = async () => {
+    setShowTemplateChangedPrompt(false);
+    setStartingTemplateCache(null);
+    await finishWorkout();
+    setCompletedWorkoutCache(null);
+  };
+
+  const saveWorkoutAsTemplate = async () => {
+    if (completedWorkoutCache && newSavedTemplateName.trim()) {
+      const exercisesList: TemplateExercise[] = [];
+      completedWorkoutCache.sets.forEach((set) => {
+        let ex = exercisesList.find((e) => e.exercise_id === set.exercise_id);
+        if (!ex) {
+          ex = {
+            id: crypto.randomUUID(),
+            exercise_id: set.exercise_id,
+            sets: [],
+          };
+          exercisesList.push(ex);
+        }
+        ex.sets.push({
+          id: crypto.randomUUID(),
+          set_type: set.set_type,
+          weight: set.weight,
+          reps: set.reps,
+          rest_time: set.rest_time,
+        });
+      });
 
       await createOrUpdateTemplate({
         id: crypto.randomUUID(),
@@ -224,12 +331,14 @@ export default function WorkoutPage() {
     }
 
     setShowSaveTemplatePrompt(false);
+    setStartingTemplateCache(null);
     await finishWorkout();
     setCompletedWorkoutCache(null);
   };
 
   const dismissSaveTemplatePrompt = async () => {
     setShowSaveTemplatePrompt(false);
+    setStartingTemplateCache(null);
     await finishWorkout();
     setCompletedWorkoutCache(null);
   };
@@ -249,22 +358,6 @@ export default function WorkoutPage() {
       {!activeWorkout ? (
         // NOT IN WORKOUT - WELCOME & TEMPLATES LIST
         <div className="space-y-6 animate-in fade-in duration-300">
-          <div className="rounded-2xl bg-zinc-900 border border-zinc-800 p-6 text-center space-y-3">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-blue-500/10 text-blue-400">
-              <Dumbbell className="h-7 w-7" />
-            </div>
-            <h2 className="text-lg font-bold text-white">Ready to destroy your workout?</h2>
-            <p className="text-sm text-zinc-400 max-w-xs mx-auto leading-relaxed">
-              Track your sets, weights, reps, rest times, and crush your fitness goals.
-            </p>
-            <button
-              onClick={() => startWorkout()}
-              className="w-full rounded-xl bg-blue-500 hover:bg-blue-600 active:scale-98 py-3 text-sm font-bold text-white transition shadow-lg shadow-blue-500/10 mt-2"
-            >
-              Start Empty Workout
-            </button>
-          </div>
-
           {/* Templates Section */}
           <div className="space-y-3">
             <div className="flex items-center justify-between border-b border-zinc-850 pb-2">
@@ -282,9 +375,9 @@ export default function WorkoutPage() {
 
             {templates.length > 0 ? (
               <div className="grid gap-3">
-                {templates.map((temp) => (
+                {templates.map((temp, index) => (
                   <div
-                    key={temp.id}
+                    key={temp.id || index}
                     className="flex flex-col justify-between rounded-xl border border-zinc-800 bg-zinc-900/40 p-4 transition hover:bg-zinc-900 hover:border-zinc-750"
                   >
                     <div
@@ -332,6 +425,22 @@ export default function WorkoutPage() {
               </p>
             )}
           </div>
+
+          <div className="rounded-2xl bg-zinc-900 border border-zinc-800 p-6 text-center space-y-3">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-blue-500/10 text-blue-400">
+              <Dumbbell className="h-7 w-7" />
+            </div>
+            <h2 className="text-lg font-bold text-white">Ready to destroy your workout?</h2>
+            <p className="text-sm text-zinc-400 max-w-xs mx-auto leading-relaxed">
+              Track your sets, weights, reps, rest times, and crush your fitness goals.
+            </p>
+            <button
+              onClick={() => startWorkout()}
+              className="w-full rounded-xl bg-blue-500 hover:bg-blue-600 active:scale-98 py-3 text-sm font-bold text-white transition shadow-lg shadow-blue-500/10 mt-2"
+            >
+              Start Empty Workout
+            </button>
+          </div>
         </div>
       ) : (
         // IN ACTIVE WORKOUT - LOGGER
@@ -339,7 +448,7 @@ export default function WorkoutPage() {
           {/* Active Workout Header */}
           <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-3">
             <h2 className="text-sm font-bold text-zinc-400 uppercase tracking-wider">Active Workout</h2>
-            
+
             <div className="flex flex-col gap-1">
               <label className="text-xs font-semibold text-zinc-500">Workout Notes (General Feeling)</label>
               <textarea
@@ -421,9 +530,8 @@ export default function WorkoutPage() {
                     {group.sets.map((set: SetLog) => (
                       <tr
                         key={set.id}
-                        className={`align-middle transition ${
-                          set.completed ? "bg-green-500/5" : ""
-                        }`}
+                        className={`align-middle transition ${set.completed ? "bg-green-500/5" : ""
+                          }`}
                       >
                         <td className="py-2 text-center font-bold text-zinc-500">
                           {set.order}
@@ -446,9 +554,8 @@ export default function WorkoutPage() {
                               onChange={(e) =>
                                 updateSet(set.id, { weight: parseFloat(e.target.value) || 0 })
                               }
-                              className={`w-14 rounded bg-zinc-950 py-1.5 px-1 border border-zinc-800 text-white font-bold outline-none text-center text-xs focus:border-zinc-700 ${
-                                set.completed ? "line-through text-zinc-500" : ""
-                              }`}
+                              className={`w-14 rounded bg-zinc-950 py-1.5 px-1 border border-zinc-800 text-white font-bold outline-none text-center text-xs focus:border-zinc-700 ${set.completed ? "line-through text-zinc-500" : ""
+                                }`}
                             />
                             <button
                               onClick={() => openCalculator(set.weight, set.id)}
@@ -466,9 +573,8 @@ export default function WorkoutPage() {
                             onChange={(e) =>
                               updateSet(set.id, { reps: parseInt(e.target.value) || 0 })
                             }
-                            className={`w-11 rounded bg-zinc-950 py-1.5 px-1 border border-zinc-800 text-white font-bold outline-none text-center text-xs focus:border-zinc-700 ${
-                              set.completed ? "line-through text-zinc-500" : ""
-                            }`}
+                            className={`w-11 rounded bg-zinc-950 py-1.5 px-1 border border-zinc-800 text-white font-bold outline-none text-center text-xs focus:border-zinc-700 ${set.completed ? "line-through text-zinc-500" : ""
+                              }`}
                           />
                         </td>
                         <td className="py-2">
@@ -502,11 +608,10 @@ export default function WorkoutPage() {
                         <td className="py-2 text-center">
                           <button
                             onClick={() => toggleSetComplete(set.id)}
-                            className={`flex h-6 w-6 mx-auto items-center justify-center rounded transition border ${
-                              set.completed
+                            className={`flex h-6 w-6 mx-auto items-center justify-center rounded transition border ${set.completed
                                 ? "bg-green-500 border-green-400 text-zinc-950"
                                 : "border-zinc-700 text-zinc-650 hover:border-zinc-600"
-                            }`}
+                              }`}
                           >
                             {set.completed && (
                               <svg className="h-4 w-4 stroke-[3px] fill-none" viewBox="0 0 24 24" stroke="currentColor">
@@ -620,6 +725,66 @@ export default function WorkoutPage() {
                 className="flex-1 rounded-xl bg-blue-500 py-3 text-xs font-bold text-white hover:bg-blue-600 transition"
               >
                 Save Template & Finish
+              </button>
+            </div>
+
+            <div className="border-t border-zinc-850 pt-2 text-center">
+              <button
+                onClick={() => {
+                  setShowSaveTemplatePrompt(false);
+                  setCompletedWorkoutCache(null);
+                }}
+                className="text-xs font-semibold text-zinc-500 hover:text-zinc-400"
+              >
+                Cancel & Go Back
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Template Changed Prompt Dialog */}
+      {showTemplateChangedPrompt && startingTemplateCache && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 animate-in fade-in duration-200">
+          <div className="w-full max-w-sm rounded-2xl bg-zinc-900 border border-zinc-800 p-6 shadow-2xl space-y-4">
+            <div>
+              <h3 className="text-base font-bold text-white">Template Changed</h3>
+              <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                You made changes to your weight amounts, reps, or exercises for <span className="text-zinc-200 font-semibold">"{startingTemplateCache.name}"</span>.
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                onClick={handleUpdateExistingTemplate}
+                className="w-full rounded-xl bg-blue-500 py-3 text-xs font-bold text-white hover:bg-blue-600 transition cursor-pointer"
+              >
+                Update Existing Template
+              </button>
+              <button
+                onClick={handleTransitionToSaveNew}
+                className="w-full rounded-xl bg-zinc-800 py-3 text-xs font-bold text-zinc-200 hover:bg-zinc-750 transition cursor-pointer"
+              >
+                Save as New Template...
+              </button>
+              <button
+                onClick={handleFinishWithoutSave}
+                className="w-full rounded-xl bg-transparent border border-zinc-800 py-3 text-xs font-bold text-zinc-400 hover:text-white hover:bg-zinc-800/20 transition cursor-pointer"
+              >
+                Just Finish (Don't Save)
+              </button>
+            </div>
+
+            <div className="border-t border-zinc-850 pt-2 text-center">
+              <button
+                onClick={() => {
+                  setShowTemplateChangedPrompt(false);
+                  setCompletedWorkoutCache(null);
+                  setStartingTemplateCache(null);
+                }}
+                className="text-xs font-semibold text-zinc-500 hover:text-zinc-400 cursor-pointer"
+              >
+                Cancel & Go Back
               </button>
             </div>
           </div>

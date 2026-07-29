@@ -79,9 +79,9 @@ export const useWorkoutStore = defineStore('workout', {
     history: [] as WorkoutLog[],
     measurements: [] as BodyMeasurement[],
     measurementTypes: [
-      'Weight', 'Body Fat', 'Caloric Intake', 'Chest', 
-      'Biceps (L)', 'Biceps (R)', 'Forearms (L)', 'Forearms (R)', 
-      'Waist', 'Hips', 'Thighs (L)', 'Thighs (R)', 'Calves (L)', 'Calves (R)', 
+      'Weight', 'Body Fat', 'Caloric Intake', 'Chest',
+      'Biceps (L)', 'Biceps (R)', 'Forearms (L)', 'Forearms (R)',
+      'Waist', 'Hips', 'Thighs (L)', 'Thighs (R)', 'Calves (L)', 'Calves (R)',
       'Shoulders', 'Neck'
     ],
     exercises: [
@@ -94,34 +94,7 @@ export const useWorkoutStore = defineStore('workout', {
       { id: '6', user_id: null, name: 'Lat Pulldown', category: 'machine', body_part: 'back' },
       { id: '7', user_id: null, name: 'Tricep Pushdown', category: 'machine', body_part: 'arms' }
     ] as Exercise[],
-    templates: [
-      // Seeding a simple global default template if empty
-      {
-        id: 'default-upper',
-        user_id: null,
-        name: 'Classic Upper Body',
-        notes: 'Great quick workout for chest, shoulders and arms',
-        exercises: [
-          {
-            id: 'tu1',
-            exercise_id: '1', // Bench Press
-            sets: [
-              { id: 'tus1', set_type: 'warmup', weight: 135, reps: 10, rest_time: 90 },
-              { id: 'tus2', set_type: 'normal', weight: 185, reps: 10, rest_time: 120 },
-              { id: 'tus3', set_type: 'normal', weight: 185, reps: 8, rest_time: 120 }
-            ]
-          },
-          {
-            id: 'tu2',
-            exercise_id: '5', // Bicep Curl
-            sets: [
-              { id: 'tus4', set_type: 'normal', weight: 30, reps: 12, rest_time: 60 },
-              { id: 'tus5', set_type: 'normal', weight: 30, reps: 10, rest_time: 60 }
-            ]
-          }
-        ]
-      }
-    ] as WorkoutTemplate[],
+    templates: [] as WorkoutTemplate[],
     pinnedNotes: {} as Record<string, string>, // keyed by exercise_id -> note text
     restTimer: {
       duration: 120, // default 2 mins in seconds
@@ -512,7 +485,7 @@ export const useWorkoutStore = defineStore('workout', {
           // Haptic Feedback / play sound if running on native Capacitor app
           try {
             navigator.vibrate?.([200, 100, 200]);
-          } catch (e) {}
+          } catch (e) { }
         }
       }, 1000);
     },

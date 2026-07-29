@@ -2,9 +2,9 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import { onAuthStateChanged, User } from "firebase/auth";
-import { 
-  collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc, 
-  query, orderBy, limit 
+import {
+  collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc,
+  query, orderBy, limit
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
 
@@ -96,7 +96,7 @@ interface WorkoutContextType {
   defaultRestDuration: number;
   hapticsEnabled: boolean;
   measurementTypes: string[];
-  
+
   // Actions
   startWorkout: (routineId?: string | null) => void;
   startWorkoutFromTemplate: (template: WorkoutTemplate) => void;
@@ -107,28 +107,28 @@ interface WorkoutContextType {
   cancelActiveWorkout: () => void;
   finishWorkout: () => Promise<void>;
   deleteHistoryWorkout: (workoutId: string) => Promise<void>;
-  
+
   // Notes
   setWorkoutNote: (note: string) => void;
   setExerciseNote: (exerciseId: string, note: string) => void;
   savePinnedNote: (exerciseId: string, note: string) => Promise<void>;
-  
+
   // Exercises
   createCustomExercise: (name: string, category: string, bodyPart: string) => Promise<void>;
-  
+
   // Templates
   createOrUpdateTemplate: (template: Omit<WorkoutTemplate, "user_id">) => Promise<void>;
   deleteTemplate: (templateId: string) => Promise<void>;
-  
+
   // Measurements
   addMeasurement: (type: string, value: number) => Promise<void>;
   deleteMeasurement: (id: string) => Promise<void>;
-  
+
   // Settings
   setWeightUnit: (unit: "lbs" | "kg") => void;
   setDefaultRestDuration: (duration: number) => void;
   setHapticsEnabled: (enabled: boolean) => void;
-  
+
   // Rest Timer controls
   startRestTimer: (customDuration?: number) => void;
   stopRestTimer: () => void;
@@ -147,45 +147,29 @@ const GLOBAL_DEFAULT_EXERCISES: Exercise[] = [
   { id: "7", user_id: null, name: "Tricep Pushdown", category: "machine", body_part: "arms" }
 ];
 
-const GLOBAL_DEFAULT_TEMPLATES: WorkoutTemplate[] = [
-  {
-    id: "default-upper",
-    user_id: null,
-    name: "Classic Upper Body",
-    notes: "Great quick workout for chest, shoulders and arms",
-    exercises: [
-      {
-        id: "tu1",
-        exercise_id: "1", // Bench Press
-        sets: [
-          { id: "tus1", set_type: "warmup", weight: 135, reps: 10, rest_time: 90 },
-          { id: "tus2", set_type: "normal", weight: 185, reps: 10, rest_time: 120 },
-          { id: "tus3", set_type: "normal", weight: 185, reps: 8, rest_time: 120 }
-        ]
-      },
-      {
-        id: "tu2",
-        exercise_id: "5", // Bicep Curl
-        sets: [
-          { id: "tus4", set_type: "normal", weight: 30, reps: 12, rest_time: 60 },
-          { id: "tus5", set_type: "normal", weight: 30, reps: 10, rest_time: 60 }
-        ]
-      }
-    ]
-  }
-];
+const GLOBAL_DEFAULT_TEMPLATES: WorkoutTemplate[] = [];
 
 const MEASUREMENT_TYPES = [
-  "Weight", "Body Fat", "Caloric Intake", "Chest", 
-  "Biceps (L)", "Biceps (R)", "Forearms (L)", "Forearms (R)", 
-  "Waist", "Hips", "Thighs (L)", "Thighs (R)", "Calves (L)", "Calves (R)", 
+  "Weight", "Body Fat", "Caloric Intake", "Chest",
+  "Biceps (L)", "Biceps (R)", "Forearms (L)", "Forearms (R)",
+  "Waist", "Hips", "Thighs (L)", "Thighs (R)", "Calves (L)", "Calves (R)",
   "Shoulders", "Neck"
 ];
+
+const deduplicateTemplates = (templatesList: WorkoutTemplate[]): WorkoutTemplate[] => {
+  const seen = new Set<string>();
+  return templatesList.filter((temp) => {
+    if (!temp.id) return false;
+    if (seen.has(temp.id)) return false;
+    seen.add(temp.id);
+    return true;
+  });
+};
 
 export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  
+
   // App settings state
   const [weightUnit, setWeightUnitState] = useState<"lbs" | "kg">("lbs");
   const [defaultRestDuration, setDefaultRestDurationState] = useState(120);
@@ -198,7 +182,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [exercises, setExercises] = useState<Exercise[]>(GLOBAL_DEFAULT_EXERCISES);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(GLOBAL_DEFAULT_TEMPLATES);
   const [pinnedNotes, setPinnedNotes] = useState<Record<string, string>>({});
-  
+
   // Timer State
   const [restTimer, setRestTimer] = useState<RestTimerState>({
     duration: 120,
@@ -229,7 +213,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const loadSettings = () => {
       const savedUnit = localStorage.getItem("weightUnit") as "lbs" | "kg" | null;
       if (savedUnit) setWeightUnitState(savedUnit);
-      
+
       const savedRest = localStorage.getItem("defaultRestDuration");
       if (savedRest) {
         const restVal = parseInt(savedRest);
@@ -271,7 +255,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const savedHistory = localStorage.getItem("history");
     if (savedHistory) setHistory(JSON.parse(savedHistory));
-    
+
     const savedCustomEx = localStorage.getItem("custom_exercises");
     if (savedCustomEx) {
       setExercises([...GLOBAL_DEFAULT_EXERCISES, ...JSON.parse(savedCustomEx)]);
@@ -279,7 +263,15 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const savedCustomTemplates = localStorage.getItem("custom_templates");
     if (savedCustomTemplates) {
-      setTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...JSON.parse(savedCustomTemplates)]);
+      try {
+        const parsed = JSON.parse(savedCustomTemplates);
+        if (Array.isArray(parsed)) {
+          setTemplates(deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...parsed]));
+        }
+      } catch (e) {
+        console.error("Failed to parse custom templates:", e);
+        setTemplates(deduplicateTemplates(GLOBAL_DEFAULT_TEMPLATES));
+      }
     }
 
     const savedNotes = localStorage.getItem("pinned_notes");
@@ -310,7 +302,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       tempSnap.forEach((doc) => {
         userTemps.push(doc.data() as WorkoutTemplate);
       });
-      setTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]);
+      setTemplates(deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]));
 
       // 4. Fetch workout logs (history) ordered by start_time desc
       const histSnap = await getDocs(collection(db, "users", uid, "workout_logs"));
@@ -349,7 +341,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       setUser(currentUser);
       setLoadingAuth(false);
-      
+
       if (currentUser) {
         // Fetch user data from Firebase Firestore
         await syncUserData(currentUser.uid);
@@ -370,7 +362,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const startRestTimer = (customDuration?: number) => {
     stopRestTimer();
     const durationVal = customDuration !== undefined ? customDuration : defaultRestDuration;
-    
+
     setRestTimer(prev => ({
       ...prev,
       timeLeft: durationVal,
@@ -387,7 +379,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           if (hapticsEnabled) {
             try {
               navigator.vibrate?.([200, 100, 200]);
-            } catch (e) {}
+            } catch (e) { }
           }
           return { ...prev, timeLeft: 0, isRunning: false };
         }
@@ -456,9 +448,9 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const addSet = (exerciseId: string, weight = 135, reps = 10, setType: SetType = "normal") => {
     if (!activeWorkout) return;
-    
+
     const exerciseSets = activeWorkout.sets.filter((s) => s.exercise_id === exerciseId);
-    
+
     const newSet: SetLog = {
       id: crypto.randomUUID(),
       exercise_id: exerciseId,
@@ -481,15 +473,15 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const removeSet = (setId: string) => {
     if (!activeWorkout) return;
-    
+
     setActiveWorkout((prev) => {
       if (!prev) return null;
       const targetIndex = prev.sets.findIndex(s => s.id === setId);
       if (targetIndex === -1) return prev;
-      
+
       const removedSet = prev.sets[targetIndex];
       const updatedSets = prev.sets.filter(s => s.id !== setId);
-      
+
       // Re-index remaining sets for that exercise
       let counter = 1;
       const reindexed = updatedSets.map((set) => {
@@ -508,11 +500,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setActiveWorkout((prev) => {
       if (!prev) return null;
-      
+
       const updated = prev.sets.map((set) => {
         if (set.id === setId) {
           const completedVal = !set.completed;
-          
+
           if (completedVal) {
             // Trigger rest timer
             setTimeout(() => {
@@ -611,7 +603,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setActiveWorkout((prev) => {
       if (!prev) return null;
       const noteIdx = prev.exercise_notes.findIndex((n) => n.exercise_id === exerciseId);
-      
+
       const newNotes = [...prev.exercise_notes];
       if (noteIdx !== -1) {
         newNotes[noteIdx] = { exercise_id: exerciseId, note };
@@ -671,13 +663,8 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
 
     setTemplates((prev) => {
-      const idx = prev.findIndex(t => t.id === fullTemplate.id);
-      if (idx !== -1) {
-        const next = [...prev];
-        next[idx] = fullTemplate;
-        return next;
-      }
-      return [...prev, fullTemplate];
+      const filtered = prev.filter(t => t.id !== fullTemplate.id);
+      return deduplicateTemplates([...filtered, fullTemplate]);
     });
 
     if (user) {
@@ -689,13 +676,9 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } else {
       const savedTemps = localStorage.getItem("custom_templates");
       const list = savedTemps ? JSON.parse(savedTemps) : [];
-      const idx = list.findIndex((t: WorkoutTemplate) => t.id === fullTemplate.id);
-      if (idx !== -1) {
-        list[idx] = fullTemplate;
-      } else {
-        list.push(fullTemplate);
-      }
-      localStorage.setItem("custom_templates", JSON.stringify(list));
+      const filtered = list.filter((t: WorkoutTemplate) => t.id !== fullTemplate.id);
+      filtered.push(fullTemplate);
+      localStorage.setItem("custom_templates", JSON.stringify(deduplicateTemplates(filtered)));
     }
   };
 

@@ -3,12 +3,12 @@ import { getAuth } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCdYhPx5KyKvZ484lbGp9gyC6UApUv81S0",
-  authDomain: "simplegym-c41dd.firebaseapp.com",
-  projectId: "simplegym-c41dd",
-  storageBucket: "simplegym-c41dd.appspot.com",
-  messagingSenderId: "734336171206",
-  appId: "1:734336171206:web:9fac017a31a9422c4c6bc7"
+  apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+  authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+  projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+  storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: process.env.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID,
+  appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID
 };
 
 // Singleton pattern for Next.js SSR compatibility

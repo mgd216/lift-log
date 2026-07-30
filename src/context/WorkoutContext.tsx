@@ -76,6 +76,66 @@ export interface BodyMeasurement {
   measured_at: string;
 }
 
+export interface UserProfile {
+  birthdate?: string; // YYYY-MM-DD
+  sex?: "male" | "female";
+}
+
+export interface FitnessAssessment {
+  id: string;
+  user_id: string | null;
+  date: string; // ISO date YYYY-MM-DD
+  calculatedAge: number;
+  sex: "male" | "female";
+  testType: "overheadSquat" | "shoulderFlexibility" | "strength" | "stepTest" | "fitTest";
+  
+  // Optional Body Composition (kept for general historical tracking compatibility)
+  weight?: number; // Stored in lbs
+  height?: number; // Stored in inches
+  bodyFat?: number; // percentage
+  bmi?: number;
+  
+  // Circumferences (stored in inches, optional)
+  circumferences?: {
+    neck?: number;
+    chest?: number;
+    shoulders?: number;
+    waist?: number;
+    hips?: number;
+    bicep?: number;
+    thigh?: number;
+    calf?: number;
+  };
+  
+  // Functional Movement
+  overheadSquat?: {
+    feetTurnOut: boolean;
+    kneesMoveInward: boolean;
+    lphcForwardLean: boolean;
+    lphcLowBackArches: boolean;
+    armsFallForward: boolean;
+  };
+  
+  shoulderFlexibility?: {
+    leftOverlap: boolean;
+    leftInches: number;
+    rightOverlap: boolean;
+    rightInches: number;
+  };
+  
+  // Strength & Endurance
+  strength?: {
+    pushUps: number;
+    wallSit: number; // seconds
+    plank: number; // seconds
+    sitUps: number;
+  };
+  
+  // Cardiovascular
+  stepTestPulse?: number;
+  fitTestNotes?: string;
+}
+
 interface RestTimerState {
   duration: number;
   timeLeft: number;
@@ -96,6 +156,8 @@ interface WorkoutContextType {
   defaultRestDuration: number;
   hapticsEnabled: boolean;
   measurementTypes: string[];
+  profile: UserProfile | null;
+  assessments: FitnessAssessment[];
 
   // Actions
   startWorkout: (routineId?: string | null) => void;
@@ -133,6 +195,11 @@ interface WorkoutContextType {
   startRestTimer: (customDuration?: number) => void;
   stopRestTimer: () => void;
   adjustTimer: (seconds: number) => void;
+
+  // Profiles & Assessments
+  updateProfile: (profile: UserProfile) => Promise<void>;
+  saveAssessment: (assessment: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => Promise<void>;
+  deleteAssessment: (assessmentId: string) => Promise<void>;
 }
 
 const WorkoutContext = createContext<WorkoutContextType | undefined>(undefined);
@@ -182,6 +249,8 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [exercises, setExercises] = useState<Exercise[]>(GLOBAL_DEFAULT_EXERCISES);
   const [templates, setTemplates] = useState<WorkoutTemplate[]>(GLOBAL_DEFAULT_TEMPLATES);
   const [pinnedNotes, setPinnedNotes] = useState<Record<string, string>>({});
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [assessments, setAssessments] = useState<FitnessAssessment[]>([]);
 
   // Timer State
   const [restTimer, setRestTimer] = useState<RestTimerState>({
@@ -276,6 +345,20 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const savedNotes = localStorage.getItem("pinned_notes");
     if (savedNotes) setPinnedNotes(JSON.parse(savedNotes));
+
+    const savedProfile = localStorage.getItem("profile");
+    if (savedProfile) {
+      setProfile(JSON.parse(savedProfile));
+    } else {
+      setProfile({});
+    }
+
+    const savedAssessments = localStorage.getItem("assessments");
+    if (savedAssessments) {
+      setAssessments(JSON.parse(savedAssessments));
+    } else {
+      setAssessments([]);
+    }
   }, []);
 
   const syncUserData = useCallback(async (uid: string) => {
@@ -330,6 +413,27 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } else {
         setPinnedNotes({});
       }
+
+      // 6. Fetch user profile
+      const userDoc = await getDoc(doc(db, "users", uid));
+      if (userDoc.exists()) {
+        const profileData = userDoc.data() as UserProfile;
+        setProfile(profileData);
+        localStorage.setItem("profile", JSON.stringify(profileData));
+      } else {
+        setProfile({});
+        localStorage.setItem("profile", JSON.stringify({}));
+      }
+
+      // 7. Fetch fitness assessments
+      const assessSnap = await getDocs(collection(db, "users", uid, "assessments"));
+      const userAssessments: FitnessAssessment[] = [];
+      assessSnap.forEach((doc) => {
+        userAssessments.push(doc.data() as FitnessAssessment);
+      });
+      userAssessments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      setAssessments(userAssessments);
+      localStorage.setItem("assessments", JSON.stringify(userAssessments));
     } catch (error) {
       console.error("Firestore loading error, falling back to local cache:", error);
       loadLocalFallbackData();
@@ -351,6 +455,8 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setTemplates(GLOBAL_DEFAULT_TEMPLATES);
         setHistory([]);
         setPinnedNotes({});
+        setProfile(null);
+        setAssessments([]);
         loadLocalFallbackData();
       }
     });
@@ -726,19 +832,71 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteMeasurement = async (id: string) => {
-    setMeasurements(prev => prev.filter(m => m.id !== id));
-
     if (user) {
       try {
         await deleteDoc(doc(db, "users", user.uid, "body_measurements", id));
-      } catch (err) {
-        console.error("Failed to delete measurement:", err);
+        setMeasurements((prev) => prev.filter((m) => m.id !== id));
+      } catch (error) {
+        console.error("Failed to delete measurement:", error);
       }
     } else {
       const savedMeasures = localStorage.getItem("measurements");
       if (savedMeasures) {
         const list = JSON.parse(savedMeasures) as BodyMeasurement[];
         localStorage.setItem("measurements", JSON.stringify(list.filter(m => m.id !== id)));
+      }
+    }
+  };
+
+  const updateProfile = async (newProfile: UserProfile) => {
+    setProfile(newProfile);
+    localStorage.setItem("profile", JSON.stringify(newProfile));
+    if (user) {
+      try {
+        await setDoc(doc(db, "users", user.uid), newProfile, { merge: true });
+      } catch (error) {
+        console.error("Failed to update profile in firestore:", error);
+      }
+    }
+  };
+
+  const saveAssessment = async (assessmentData: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => {
+    const id = assessmentData.id || Math.random().toString(36).substring(2, 9);
+    const newAssessment: FitnessAssessment = {
+      ...assessmentData,
+      id,
+      user_id: user ? user.uid : null
+    };
+
+    setAssessments(prev => {
+      const filtered = prev.filter(a => a.id !== id);
+      const updated = [...filtered, newAssessment];
+      updated.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+      localStorage.setItem("assessments", JSON.stringify(updated));
+      return updated;
+    });
+
+    if (user) {
+      try {
+        await setDoc(doc(db, "users", user.uid, "assessments", id), newAssessment);
+      } catch (error) {
+        console.error("Failed to save assessment to firestore:", error);
+      }
+    }
+  };
+
+  const deleteAssessment = async (id: string) => {
+    setAssessments(prev => {
+      const updated = prev.filter(a => a.id !== id);
+      localStorage.setItem("assessments", JSON.stringify(updated));
+      return updated;
+    });
+
+    if (user) {
+      try {
+        await deleteDoc(doc(db, "users", user.uid, "assessments", id));
+      } catch (error) {
+        console.error("Failed to delete assessment from firestore:", error);
       }
     }
   };
@@ -781,7 +939,12 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setHapticsEnabled,
         startRestTimer,
         stopRestTimer,
-        adjustTimer
+        adjustTimer,
+        profile,
+        assessments,
+        updateProfile,
+        saveAssessment,
+        deleteAssessment
       }}
     >
       {children}

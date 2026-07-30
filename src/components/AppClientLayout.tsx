@@ -4,7 +4,7 @@ import React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { WorkoutProvider } from "@/context/WorkoutContext";
 import RestTimerOverlay from "./RestTimerOverlay";
-import { Dumbbell, History, Notebook, User2 } from "lucide-react";
+import { Dumbbell, History, Notebook, User2, Activity } from "lucide-react";
 import Link from "next/link";
 
 interface TabItem {
@@ -17,6 +17,7 @@ const TABS: TabItem[] = [
   { name: "History", href: "/history", icon: History },
   { name: "Exercises", href: "/exercises", icon: Notebook },
   { name: "Workout", href: "/workout", icon: Dumbbell },
+  { name: "Assessments", href: "/assessments", icon: Activity },
   { name: "Profile", href: "/profile", icon: User2 }
 ];
 

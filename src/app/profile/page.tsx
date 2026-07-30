@@ -2,15 +2,15 @@
 
 import React, { useState, useMemo } from "react";
 import { useWorkout, BodyMeasurement } from "@/context/WorkoutContext";
-import { 
-  auth 
+import {
+  auth
 } from "@/lib/firebase";
-import { 
-  signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, 
-  GoogleAuthProvider, signInWithPopup 
+import {
+  signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut,
+  GoogleAuthProvider, signInWithPopup
 } from "firebase/auth";
-import { 
-  User2, Calendar, Settings, Heart, BarChart2, Plus, 
+import {
+  User2, Calendar, Settings, Heart, BarChart2, Plus,
   ChevronRight, LogOut, X, Sparkles, Trophy, Dumbbell, Trash2
 } from "lucide-react";
 
@@ -28,7 +28,9 @@ export default function ProfilePage() {
     setDefaultRestDuration,
     setHapticsEnabled,
     addMeasurement,
-    deleteMeasurement
+    deleteMeasurement,
+    profile,
+    updateProfile
   } = useWorkout();
 
   // Auth Inputs
@@ -136,10 +138,6 @@ export default function ProfilePage() {
     }
   };
 
-  const handleAppleSignIn = () => {
-    alert("Apple sign-in configuration required. Please use Google or Email credentials.");
-  };
-
   const handleSignOut = async () => {
     try {
       await signOut(auth);
@@ -208,7 +206,7 @@ export default function ProfilePage() {
     });
 
     const linePath = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-    const areaPath = points.length > 0 
+    const areaPath = points.length > 0
       ? `${linePath} L ${points[points.length - 1].x} 115 L ${points[0].x} 115 Z`
       : "";
 
@@ -289,15 +287,55 @@ export default function ProfilePage() {
                 <div key={day.day} className="flex flex-col items-center gap-2 flex-1">
                   <div className="w-4.5 bg-zinc-800 rounded-t-sm h-16 flex items-end">
                     <div
-                      className={`w-full rounded-t-sm transition-all duration-500 ${
-                        day.count > 0 ? "bg-blue-500 shadow-lg shadow-blue-500/10" : "bg-zinc-700/30"
-                      }`}
+                      className={`w-full rounded-t-sm transition-all duration-500 ${day.count > 0 ? "bg-blue-500 shadow-lg shadow-blue-500/10" : "bg-zinc-700/30"
+                        }`}
                       style={{ height: `${day.pct}%` }}
                     />
                   </div>
                   <span className="text-[10px] text-zinc-500 font-bold uppercase">{day.day}</span>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Demographics Card */}
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/20 p-5 space-y-4">
+            <div className="flex items-center gap-2 border-b border-zinc-850 pb-2">
+              <User2 className="h-4.5 w-4.5 text-blue-500" />
+              <h4 className="font-bold text-white text-xs uppercase tracking-wider">Demographics</h4>
+            </div>
+
+            <div className="space-y-4 divide-y divide-zinc-850/60">
+              {/* Biological Sex */}
+              <div className="flex items-center justify-between py-1">
+                <div>
+                  <h5 className="text-sm font-semibold text-white">Biological Sex</h5>
+                  <p className="text-[10px] text-zinc-450 mt-0.5">Required for fitness assessment norms</p>
+                </div>
+                <select
+                  value={profile?.sex || ""}
+                  onChange={(e) => updateProfile({ ...profile, sex: e.target.value as "male" | "female" })}
+                  className="rounded-lg bg-zinc-950 p-2 text-xs font-bold text-white border border-zinc-850 outline-none"
+                >
+                  <option value="" disabled>Select Sex</option>
+                  <option value="male">Male</option>
+                  <option value="female">Female</option>
+                </select>
+              </div>
+
+              {/* Birthdate */}
+              <div className="flex items-center justify-between pt-3.5 py-1">
+                <div>
+                  <h5 className="text-sm font-semibold text-white">Birthdate</h5>
+                  <p className="text-[10px] text-zinc-450 mt-0.5">Used to calculate exact age at test date</p>
+                </div>
+                <input
+                  type="date"
+                  value={profile?.birthdate || ""}
+                  onChange={(e) => updateProfile({ ...profile, birthdate: e.target.value })}
+                  className="rounded-lg bg-zinc-950 p-2 text-xs font-bold text-zinc-400 border border-zinc-800 outline-none focus:border-zinc-700"
+                />
+              </div>
             </div>
           </div>
 
@@ -353,14 +391,12 @@ export default function ProfilePage() {
                 </div>
                 <button
                   onClick={() => setHapticsEnabled(!hapticsEnabled)}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out outline-none ${
-                    hapticsEnabled ? "bg-blue-500" : "bg-zinc-800"
-                  }`}
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out outline-none ${hapticsEnabled ? "bg-blue-500" : "bg-zinc-800"
+                    }`}
                 >
                   <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
-                      hapticsEnabled ? "translate-x-5" : "translate-x-0"
-                    }`}
+                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${hapticsEnabled ? "translate-x-5" : "translate-x-0"
+                      }`}
                   />
                 </button>
               </div>
@@ -502,18 +538,12 @@ export default function ProfilePage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               <button
                 onClick={handleGoogleSignIn}
                 className="rounded-xl border border-zinc-800 bg-zinc-900/50 py-3 text-xs font-bold text-zinc-300 hover:bg-zinc-850 transition"
               >
                 Google
-              </button>
-              <button
-                onClick={handleAppleSignIn}
-                className="rounded-xl border border-zinc-800 bg-zinc-900/50 py-3 text-xs font-bold text-zinc-300 hover:bg-zinc-850 transition"
-              >
-                Apple
               </button>
             </div>
           </div>
@@ -645,7 +675,7 @@ export default function ProfilePage() {
             {/* Logs List */}
             <div className="space-y-3">
               <h4 className="text-xs font-bold text-zinc-400 uppercase tracking-wider">Log Entries History</h4>
-              
+
               {filteredMeasurements.length > 0 ? (
                 <div className="space-y-2">
                   {filteredMeasurements.map((item) => (

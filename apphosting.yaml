@@ -5,3 +5,17 @@ runConfig:
   minInstances: 0
   maxInstances: 10
   concurrency: 80
+
+env:
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: "AIzaSyCdYhPx5KyKvZ484lbGp9gyC6UApUv81S0"
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: "simplegym-c41dd.firebaseapp.com"
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: "simplegym-c41dd"
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: "simplegym-c41dd.appspot.com"
+  - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
+    value: "734336171206"
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: "1:734336171206:web:9fac017a31a9422c4c6bc7"

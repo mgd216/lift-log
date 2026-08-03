@@ -12,6 +12,11 @@ export const metadata: Metadata = {
   title: "LiftLog - Premium Workout Logger",
   description: "Track your workouts, sets, and progress over time. A premium PWA workout tracker.",
   manifest: "/manifest.json",
+  icons: {
+    icon: "/favicon.png",
+    shortcut: "/favicon.png",
+    apple: "/icon-192.png",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",

@@ -11,7 +11,8 @@ import {
 } from "firebase/auth";
 import {
   User2, Calendar, Settings, Heart, BarChart2, Plus,
-  ChevronRight, LogOut, X, Sparkles, Trophy, Dumbbell, Trash2
+  ChevronRight, LogOut, X, Sparkles, Trophy, Dumbbell, Trash2,
+  Cloud, RefreshCw, Wifi, WifiOff, HardDrive
 } from "lucide-react";
 
 export default function ProfilePage() {
@@ -30,7 +31,11 @@ export default function ProfilePage() {
     addMeasurement,
     deleteMeasurement,
     profile,
-    updateProfile
+    updateProfile,
+    isOnline,
+    syncStatus,
+    pendingSyncCount,
+    triggerSync,
   } = useWorkout();
 
   // Auth Inputs
@@ -403,6 +408,60 @@ export default function ProfilePage() {
             </div>
           </div>
 
+          {/* Storage & Cloud Sync Card */}
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/20 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-850 pb-2">
+              <div className="flex items-center gap-2">
+                <Cloud className="h-4.5 w-4.5 text-blue-500" />
+                <h4 className="font-bold text-white text-xs uppercase tracking-wider">Storage & Cloud Sync</h4>
+              </div>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                isOnline ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20" : "bg-amber-500/10 text-amber-400 border border-amber-500/20"
+              }`}>
+                {isOnline ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                {isOnline ? "Online" : "Offline"}
+              </span>
+            </div>
+
+            <div className="space-y-4 divide-y divide-zinc-850/60">
+              <div className="flex items-center justify-between py-1">
+                <div>
+                  <h5 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                    <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>Local Device Storage</span>
+                  </h5>
+                  <p className="text-[10px] text-zinc-450 mt-0.5">Workouts, sets, and templates saved on device</p>
+                </div>
+                <span className="text-xs font-bold text-emerald-400">Active</span>
+              </div>
+
+              <div className="flex items-center justify-between pt-3.5 py-1">
+                <div>
+                  <h5 className="text-sm font-semibold text-white">Cloud Sync Status</h5>
+                  <p className="text-[10px] text-zinc-450 mt-0.5">
+                    {pendingSyncCount > 0
+                      ? `${pendingSyncCount} changes waiting to upload`
+                      : "All local data in sync with cloud"}
+                  </p>
+                </div>
+                <button
+                  onClick={() => triggerSync()}
+                  disabled={!isOnline || syncStatus === "syncing"}
+                  className={`flex items-center gap-1.5 rounded-xl border py-1.5 px-3 text-xs font-bold transition ${
+                    syncStatus === "syncing"
+                      ? "border-blue-500/40 bg-blue-500/10 text-blue-400"
+                      : isOnline
+                      ? "border-zinc-800 bg-zinc-900 hover:bg-zinc-800 text-zinc-300"
+                      : "border-zinc-800/40 bg-zinc-900/30 text-zinc-600 cursor-not-allowed"
+                  }`}
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncStatus === "syncing" ? "animate-spin" : ""}`} />
+                  <span>{syncStatus === "syncing" ? "Syncing..." : "Sync Now"}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Integrations Card */}
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/20 p-5 space-y-4">
             <div className="flex items-center gap-2 border-b border-zinc-850 pb-2">
@@ -487,6 +546,12 @@ export default function ProfilePage() {
             <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
               Sync workouts to cloud metrics, build tailored routine profiles, and never lose your training history.
             </p>
+            <div className="pt-1">
+              <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 text-[11px] font-bold text-emerald-400">
+                <HardDrive className="h-3.5 w-3.5" />
+                <span>Offline Local Storage Active — Your Data Is Saved On Device</span>
+              </div>
+            </div>
           </div>
 
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6 space-y-4 shadow-xl">

@@ -5,10 +5,14 @@ const withPWA = withPWAInit({
   dest: "public",
   disable: process.env.NODE_ENV === "development",
   register: true,
+  cacheOnFrontEndNav: true,
+  reloadOnOnline: false,
+  dynamicStartUrlRedirect: "/workout",
+  fallbacks: {
+    document: "/~offline",
+  },
 });
 
-const nextConfig: NextConfig = {
-  turbopack: {},
-};
+const nextConfig: NextConfig = {};
 
 export default withPWA(nextConfig);

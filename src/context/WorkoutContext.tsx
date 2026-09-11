@@ -7,6 +7,12 @@ import {
   query, orderBy, limit
 } from "firebase/firestore";
 import { auth, db } from "@/lib/firebase";
+import {
+  SyncStatus,
+  addToSyncQueue,
+  processSyncQueue,
+  getPendingSyncCount,
+} from "@/lib/syncQueue";
 
 export type SetType = "normal" | "warmup" | "drop" | "failure";
 
@@ -200,6 +206,12 @@ interface WorkoutContextType {
   updateProfile: (profile: UserProfile) => Promise<void>;
   saveAssessment: (assessment: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => Promise<void>;
   deleteAssessment: (assessmentId: string) => Promise<void>;
+
+  // Offline & Sync
+  isOnline: boolean;
+  syncStatus: SyncStatus;
+  pendingSyncCount: number;
+  triggerSync: () => Promise<void>;
 }
 
 const WorkoutContext = createContext<WorkoutContextType | undefined>(undefined);
@@ -242,6 +254,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [defaultRestDuration, setDefaultRestDurationState] = useState(120);
   const [hapticsEnabled, setHapticsEnabledState] = useState(true);
 
+  // Offline & Sync state
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("synced");
+  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+
   // App core state
   const [activeWorkout, setActiveWorkout] = useState<WorkoutLog | null>(null);
   const [history, setHistory] = useState<WorkoutLog[]>([]);
@@ -277,7 +294,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem("hapticsEnabled", String(enabled));
   };
 
-  // Load settings on client mount
+  // Load settings and offline queue on client mount
   useEffect(() => {
     const loadSettings = () => {
       const savedUnit = localStorage.getItem("weightUnit") as "lbs" | "kg" | null;
@@ -301,11 +318,25 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           localStorage.removeItem("activeWorkout");
         }
       }
+
+      if (typeof navigator !== "undefined") {
+        const online = navigator.onLine;
+        setIsOnline(online);
+        const count = getPendingSyncCount();
+        setPendingSyncCount(count);
+        if (!online) {
+          setSyncStatus("offline");
+        } else if (count > 0) {
+          setSyncStatus("pending");
+        } else {
+          setSyncStatus("synced");
+        }
+      }
     };
     Promise.resolve().then(loadSettings);
   }, []);
 
-  // Persist active workout to localStorage
+  // Persist active workout to localStorage immediately
   useEffect(() => {
     if (activeWorkout) {
       localStorage.setItem("activeWorkout", JSON.stringify(activeWorkout));
@@ -317,17 +348,35 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const loadLocalFallbackData = useCallback(() => {
     const savedMeasures = localStorage.getItem("measurements");
     if (savedMeasures) {
-      setMeasurements(JSON.parse(savedMeasures));
+      try {
+        setMeasurements(JSON.parse(savedMeasures));
+      } catch (e) {
+        setMeasurements([]);
+      }
     } else {
       setMeasurements([]);
     }
 
     const savedHistory = localStorage.getItem("history");
-    if (savedHistory) setHistory(JSON.parse(savedHistory));
+    if (savedHistory) {
+      try {
+        setHistory(JSON.parse(savedHistory));
+      } catch (e) {
+        setHistory([]);
+      }
+    } else {
+      setHistory([]);
+    }
 
     const savedCustomEx = localStorage.getItem("custom_exercises");
     if (savedCustomEx) {
-      setExercises([...GLOBAL_DEFAULT_EXERCISES, ...JSON.parse(savedCustomEx)]);
+      try {
+        setExercises([...GLOBAL_DEFAULT_EXERCISES, ...JSON.parse(savedCustomEx)]);
+      } catch (e) {
+        setExercises(GLOBAL_DEFAULT_EXERCISES);
+      }
+    } else {
+      setExercises(GLOBAL_DEFAULT_EXERCISES);
     }
 
     const savedCustomTemplates = localStorage.getItem("custom_templates");
@@ -341,21 +390,39 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
         console.error("Failed to parse custom templates:", e);
         setTemplates(deduplicateTemplates(GLOBAL_DEFAULT_TEMPLATES));
       }
+    } else {
+      setTemplates(deduplicateTemplates(GLOBAL_DEFAULT_TEMPLATES));
     }
 
     const savedNotes = localStorage.getItem("pinned_notes");
-    if (savedNotes) setPinnedNotes(JSON.parse(savedNotes));
+    if (savedNotes) {
+      try {
+        setPinnedNotes(JSON.parse(savedNotes));
+      } catch (e) {
+        setPinnedNotes({});
+      }
+    } else {
+      setPinnedNotes({});
+    }
 
     const savedProfile = localStorage.getItem("profile");
     if (savedProfile) {
-      setProfile(JSON.parse(savedProfile));
+      try {
+        setProfile(JSON.parse(savedProfile));
+      } catch (e) {
+        setProfile({});
+      }
     } else {
       setProfile({});
     }
 
     const savedAssessments = localStorage.getItem("assessments");
     if (savedAssessments) {
-      setAssessments(JSON.parse(savedAssessments));
+      try {
+        setAssessments(JSON.parse(savedAssessments));
+      } catch (e) {
+        setAssessments([]);
+      }
     } else {
       setAssessments([]);
     }
@@ -363,6 +430,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const syncUserData = useCallback(async (uid: string) => {
     try {
+      setSyncStatus("syncing");
+
+      // 0. Drain any pending offline queue items first
+      await processSyncQueue(uid);
+
       // 1. Fetch global exercises from Firestore
       const globalExSnap = await getDocs(collection(db, "exercises"));
       const globalExs: Exercise[] = [];
@@ -377,7 +449,25 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       exSnap.forEach((doc) => {
         userExs.push(doc.data() as Exercise);
       });
+
+      // Merge local custom exercises if any were created offline/guest
+      const savedCustomEx = localStorage.getItem("custom_exercises");
+      if (savedCustomEx) {
+        try {
+          const localExs: Exercise[] = JSON.parse(savedCustomEx);
+          for (const lex of localExs) {
+            if (!userExs.some(ue => ue.id === lex.id)) {
+              const mergedEx = { ...lex, user_id: uid };
+              userExs.push(mergedEx);
+              await setDoc(doc(db, "users", uid, "exercises", lex.id), mergedEx);
+            }
+          }
+        } catch (e) {
+          console.error("Error migrating local custom exercises:", e);
+        }
+      }
       setExercises([...baseExercises, ...userExs]);
+      localStorage.setItem("custom_exercises", JSON.stringify(userExs));
 
       // 3. Fetch templates
       const tempSnap = await getDocs(collection(db, "users", uid, "templates"));
@@ -385,7 +475,26 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       tempSnap.forEach((doc) => {
         userTemps.push(doc.data() as WorkoutTemplate);
       });
-      setTemplates(deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]));
+
+      // Merge local custom templates if any were created offline/guest
+      const savedCustomTemplates = localStorage.getItem("custom_templates");
+      if (savedCustomTemplates) {
+        try {
+          const localTemps: WorkoutTemplate[] = JSON.parse(savedCustomTemplates);
+          for (const ltemp of localTemps) {
+            if (!userTemps.some(ut => ut.id === ltemp.id)) {
+              const mergedTemp = { ...ltemp, user_id: uid };
+              userTemps.push(mergedTemp);
+              await setDoc(doc(db, "users", uid, "templates", ltemp.id), mergedTemp);
+            }
+          }
+        } catch (e) {
+          console.error("Error migrating local templates:", e);
+        }
+      }
+      const dedupedTemps = deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]);
+      setTemplates(dedupedTemps);
+      localStorage.setItem("custom_templates", JSON.stringify(userTemps));
 
       // 4. Fetch workout logs (history) ordered by start_time desc
       const histSnap = await getDocs(collection(db, "users", uid, "workout_logs"));
@@ -393,50 +502,120 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       histSnap.forEach((doc) => {
         userHist.push(doc.data() as WorkoutLog);
       });
-      // Sort in JS to ensure clean ordering if timestamp is ISO string
+
+      // Merge local history if any workouts were logged offline/guest
+      const savedHistory = localStorage.getItem("history");
+      if (savedHistory) {
+        try {
+          const localHist: WorkoutLog[] = JSON.parse(savedHistory);
+          for (const lhist of localHist) {
+            if (!userHist.some(uh => uh.id === lhist.id)) {
+              userHist.push(lhist);
+              await setDoc(doc(db, "users", uid, "workout_logs", lhist.id), lhist);
+            }
+          }
+        } catch (e) {
+          console.error("Error migrating local history:", e);
+        }
+      }
       userHist.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
       setHistory(userHist);
+      localStorage.setItem("history", JSON.stringify(userHist));
 
-      // 4. Fetch body measurements
+      // 5. Fetch body measurements
       const measureSnap = await getDocs(collection(db, "users", uid, "body_measurements"));
       const userMeasures: BodyMeasurement[] = [];
       measureSnap.forEach((doc) => {
         userMeasures.push(doc.data() as BodyMeasurement);
       });
+
+      // Merge local measurements
+      const savedMeasures = localStorage.getItem("measurements");
+      if (savedMeasures) {
+        try {
+          const localMeasures: BodyMeasurement[] = JSON.parse(savedMeasures);
+          for (const lm of localMeasures) {
+            if (!userMeasures.some(um => um.id === lm.id)) {
+              const mergedM = { ...lm, user_id: uid };
+              userMeasures.push(mergedM);
+              await setDoc(doc(db, "users", uid, "body_measurements", lm.id), mergedM);
+            }
+          }
+        } catch (e) {
+          console.error("Error migrating local measurements:", e);
+        }
+      }
       userMeasures.sort((a, b) => new Date(b.measured_at).getTime() - new Date(a.measured_at).getTime());
       setMeasurements(userMeasures);
+      localStorage.setItem("measurements", JSON.stringify(userMeasures));
 
-      // 5. Fetch pinned notes
+      // 6. Fetch pinned notes
       const notesDoc = await getDoc(doc(db, "users", uid, "pinned_notes", "main"));
+      let mergedNotes: Record<string, string> = {};
       if (notesDoc.exists()) {
-        setPinnedNotes(notesDoc.data() as Record<string, string>);
-      } else {
-        setPinnedNotes({});
+        mergedNotes = notesDoc.data() as Record<string, string>;
       }
+      const savedNotes = localStorage.getItem("pinned_notes");
+      if (savedNotes) {
+        try {
+          const localNotes = JSON.parse(savedNotes);
+          mergedNotes = { ...localNotes, ...mergedNotes };
+        } catch (e) {}
+      }
+      setPinnedNotes(mergedNotes);
+      localStorage.setItem("pinned_notes", JSON.stringify(mergedNotes));
 
-      // 6. Fetch user profile
+      // 7. Fetch user profile
       const userDoc = await getDoc(doc(db, "users", uid));
+      let profileData: UserProfile = {};
       if (userDoc.exists()) {
-        const profileData = userDoc.data() as UserProfile;
-        setProfile(profileData);
-        localStorage.setItem("profile", JSON.stringify(profileData));
-      } else {
-        setProfile({});
-        localStorage.setItem("profile", JSON.stringify({}));
+        profileData = userDoc.data() as UserProfile;
       }
+      const savedProfile = localStorage.getItem("profile");
+      if (savedProfile) {
+        try {
+          const localProfile = JSON.parse(savedProfile);
+          profileData = { ...localProfile, ...profileData };
+        } catch (e) {}
+      }
+      setProfile(profileData);
+      localStorage.setItem("profile", JSON.stringify(profileData));
 
-      // 7. Fetch fitness assessments
+      // 8. Fetch fitness assessments
       const assessSnap = await getDocs(collection(db, "users", uid, "assessments"));
       const userAssessments: FitnessAssessment[] = [];
       assessSnap.forEach((doc) => {
         userAssessments.push(doc.data() as FitnessAssessment);
       });
+
+      const savedAssessments = localStorage.getItem("assessments");
+      if (savedAssessments) {
+        try {
+          const localAssessments: FitnessAssessment[] = JSON.parse(savedAssessments);
+          for (const la of localAssessments) {
+            if (!userAssessments.some(ua => ua.id === la.id)) {
+              const mergedA = { ...la, user_id: uid };
+              userAssessments.push(mergedA);
+              await setDoc(doc(db, "users", uid, "assessments", la.id), mergedA);
+            }
+          }
+        } catch (e) {
+          console.error("Error migrating local assessments:", e);
+        }
+      }
       userAssessments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
       setAssessments(userAssessments);
       localStorage.setItem("assessments", JSON.stringify(userAssessments));
+
+      const count = getPendingSyncCount();
+      setPendingSyncCount(count);
+      setSyncStatus(count === 0 ? "synced" : "pending");
     } catch (error) {
-      console.error("Firestore loading error, falling back to local cache:", error);
+      console.warn("Firestore loading error, falling back to local cache:", error);
       loadLocalFallbackData();
+      const count = getPendingSyncCount();
+      setPendingSyncCount(count);
+      setSyncStatus(navigator.onLine ? (count > 0 ? "pending" : "synced") : "offline");
     }
   }, [loadLocalFallbackData]);
 
@@ -447,22 +626,63 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setLoadingAuth(false);
 
       if (currentUser) {
-        // Fetch user data from Firebase Firestore
+        // Fetch and merge user data with local cache
         await syncUserData(currentUser.uid);
       } else {
-        // Reset to defaults/offline local data
-        setExercises(GLOBAL_DEFAULT_EXERCISES);
-        setTemplates(GLOBAL_DEFAULT_TEMPLATES);
-        setHistory([]);
-        setPinnedNotes({});
-        setProfile(null);
-        setAssessments([]);
+        // Load local offline data
         loadLocalFallbackData();
+        const count = getPendingSyncCount();
+        setPendingSyncCount(count);
+        setSyncStatus(navigator.onLine ? "synced" : "offline");
       }
     });
 
     return () => unsubscribe();
   }, [syncUserData, loadLocalFallbackData]);
+
+  // Online / Offline Connectivity & Auto-Sync Listener
+  useEffect(() => {
+    const handleOnline = async () => {
+      setIsOnline(true);
+      if (user) {
+        setSyncStatus("syncing");
+        await processSyncQueue(user.uid);
+        await syncUserData(user.uid);
+      } else {
+        setSyncStatus("synced");
+      }
+      setPendingSyncCount(getPendingSyncCount());
+    };
+
+    const handleOffline = () => {
+      setIsOnline(false);
+      setSyncStatus("offline");
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [user, syncUserData]);
+
+  // Manual Trigger Sync
+  const triggerSync = async () => {
+    if (!navigator.onLine) {
+      setSyncStatus("offline");
+      return;
+    }
+    if (user) {
+      setSyncStatus("syncing");
+      await processSyncQueue(user.uid);
+      await syncUserData(user.uid);
+      const count = getPendingSyncCount();
+      setPendingSyncCount(count);
+      setSyncStatus(count === 0 ? "synced" : "pending");
+    }
+  };
 
   // Timer Handlers
   const startRestTimer = (customDuration?: number) => {
@@ -659,40 +879,77 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       end_time: endTimeVal
     };
 
-    // Update state locally
-    setHistory(prev => [completedWorkout, ...prev]);
+    // 1. Update state locally
+    const updatedHistory = [completedWorkout, ...history];
+    setHistory(updatedHistory);
     setActiveWorkout(null);
     stopRestTimer();
 
+    // 2. Persist locally to localStorage immediately
+    localStorage.setItem("history", JSON.stringify(updatedHistory));
+
+    // 3. Sync to cloud or queue offline
     if (user) {
-      try {
-        // Sync to cloud Firestore
-        await setDoc(doc(db, "users", user.uid, "workout_logs", completedWorkout.id), completedWorkout);
-      } catch (err) {
-        console.error("Failed to sync finished workout to cloud:", err);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          setSyncStatus("syncing");
+          await setDoc(doc(db, "users", user.uid, "workout_logs", completedWorkout.id), completedWorkout);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          console.warn("Direct cloud sync failed, queueing workout for background sync:", err);
+          addToSyncQueue({
+            collection: "workout_logs",
+            docId: completedWorkout.id,
+            action: "set",
+            data: completedWorkout,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "workout_logs",
+          docId: completedWorkout.id,
+          action: "set",
+          data: completedWorkout,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
-    } else {
-      // Sync locally
-      const savedHistory = localStorage.getItem("history");
-      const currentHist = savedHistory ? JSON.parse(savedHistory) : [];
-      localStorage.setItem("history", JSON.stringify([completedWorkout, ...currentHist]));
     }
   };
 
   const deleteHistoryWorkout = async (workoutId: string) => {
-    setHistory(prev => prev.filter(w => w.id !== workoutId));
+    const updated = history.filter(w => w.id !== workoutId);
+    setHistory(updated);
+    localStorage.setItem("history", JSON.stringify(updated));
 
     if (user) {
-      try {
-        await deleteDoc(doc(db, "users", user.uid, "workout_logs", workoutId));
-      } catch (err) {
-        console.error("Failed to delete workout log from cloud:", err);
-      }
-    } else {
-      const savedHistory = localStorage.getItem("history");
-      if (savedHistory) {
-        const list = JSON.parse(savedHistory) as WorkoutLog[];
-        localStorage.setItem("history", JSON.stringify(list.filter(w => w.id !== workoutId)));
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await deleteDoc(doc(db, "users", user.uid, "workout_logs", workoutId));
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "workout_logs",
+            docId: workoutId,
+            action: "delete",
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "workout_logs",
+          docId: workoutId,
+          action: "delete",
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
@@ -724,15 +981,35 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const savePinnedNote = async (exerciseId: string, note: string) => {
     const updated = { ...pinnedNotes, [exerciseId]: note };
     setPinnedNotes(updated);
+    localStorage.setItem("pinned_notes", JSON.stringify(updated));
 
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid, "pinned_notes", "main"), updated);
-      } catch (err) {
-        console.error("Failed to sync pinned note:", err);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid, "pinned_notes", "main"), updated);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "pinned_notes",
+            docId: "main",
+            action: "set",
+            data: updated,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "pinned_notes",
+          docId: "main",
+          action: "set",
+          data: updated,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
-    } else {
-      localStorage.setItem("pinned_notes", JSON.stringify(updated));
     }
   };
 
@@ -748,16 +1025,37 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setExercises(prev => [...prev, newEx]);
 
+    const savedEx = localStorage.getItem("custom_exercises");
+    const list = savedEx ? JSON.parse(savedEx) : [];
+    localStorage.setItem("custom_exercises", JSON.stringify([...list, newEx]));
+
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid, "exercises", newEx.id), newEx);
-      } catch (err) {
-        console.error("Failed to sync custom exercise:", err);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid, "exercises", newEx.id), newEx);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "exercises",
+            docId: newEx.id,
+            action: "set",
+            data: newEx,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "exercises",
+          docId: newEx.id,
+          action: "set",
+          data: newEx,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
-    } else {
-      const savedEx = localStorage.getItem("custom_exercises");
-      const list = savedEx ? JSON.parse(savedEx) : [];
-      localStorage.setItem("custom_exercises", JSON.stringify([...list, newEx]));
     }
   };
 
@@ -773,35 +1071,75 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return deduplicateTemplates([...filtered, fullTemplate]);
     });
 
+    const savedTemps = localStorage.getItem("custom_templates");
+    const list = savedTemps ? JSON.parse(savedTemps) : [];
+    const filtered = list.filter((t: WorkoutTemplate) => t.id !== fullTemplate.id);
+    filtered.push(fullTemplate);
+    localStorage.setItem("custom_templates", JSON.stringify(deduplicateTemplates(filtered)));
+
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid, "templates", fullTemplate.id), fullTemplate);
-      } catch (err) {
-        console.error("Failed to sync template:", err);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid, "templates", fullTemplate.id), fullTemplate);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "templates",
+            docId: fullTemplate.id,
+            action: "set",
+            data: fullTemplate,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "templates",
+          docId: fullTemplate.id,
+          action: "set",
+          data: fullTemplate,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
-    } else {
-      const savedTemps = localStorage.getItem("custom_templates");
-      const list = savedTemps ? JSON.parse(savedTemps) : [];
-      const filtered = list.filter((t: WorkoutTemplate) => t.id !== fullTemplate.id);
-      filtered.push(fullTemplate);
-      localStorage.setItem("custom_templates", JSON.stringify(deduplicateTemplates(filtered)));
     }
   };
 
   const deleteTemplate = async (templateId: string) => {
     setTemplates(prev => prev.filter(t => t.id !== templateId));
 
+    const savedTemps = localStorage.getItem("custom_templates");
+    if (savedTemps) {
+      const list = JSON.parse(savedTemps) as WorkoutTemplate[];
+      localStorage.setItem("custom_templates", JSON.stringify(list.filter(t => t.id !== templateId)));
+    }
+
     if (user) {
-      try {
-        await deleteDoc(doc(db, "users", user.uid, "templates", templateId));
-      } catch (err) {
-        console.error("Failed to delete template from cloud:", err);
-      }
-    } else {
-      const savedTemps = localStorage.getItem("custom_templates");
-      if (savedTemps) {
-        const list = JSON.parse(savedTemps) as WorkoutTemplate[];
-        localStorage.setItem("custom_templates", JSON.stringify(list.filter(t => t.id !== templateId)));
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await deleteDoc(doc(db, "users", user.uid, "templates", templateId));
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "templates",
+            docId: templateId,
+            action: "delete",
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "templates",
+          docId: templateId,
+          action: "delete",
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
@@ -818,32 +1156,73 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setMeasurements(prev => [newMeasure, ...prev]);
 
+    const savedMeasures = localStorage.getItem("measurements");
+    const list = savedMeasures ? JSON.parse(savedMeasures) : [];
+    localStorage.setItem("measurements", JSON.stringify([newMeasure, ...list]));
+
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid, "body_measurements", newMeasure.id), newMeasure);
-      } catch (err) {
-        console.error("Failed to sync measurement to cloud:", err);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid, "body_measurements", newMeasure.id), newMeasure);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (err) {
+          addToSyncQueue({
+            collection: "body_measurements",
+            docId: newMeasure.id,
+            action: "set",
+            data: newMeasure,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "body_measurements",
+          docId: newMeasure.id,
+          action: "set",
+          data: newMeasure,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
-    } else {
-      const savedMeasures = localStorage.getItem("measurements");
-      const list = savedMeasures ? JSON.parse(savedMeasures) : [];
-      localStorage.setItem("measurements", JSON.stringify([newMeasure, ...list]));
     }
   };
 
   const deleteMeasurement = async (id: string) => {
+    setMeasurements((prev) => prev.filter((m) => m.id !== id));
+
+    const savedMeasures = localStorage.getItem("measurements");
+    if (savedMeasures) {
+      const list = JSON.parse(savedMeasures) as BodyMeasurement[];
+      localStorage.setItem("measurements", JSON.stringify(list.filter(m => m.id !== id)));
+    }
+
     if (user) {
-      try {
-        await deleteDoc(doc(db, "users", user.uid, "body_measurements", id));
-        setMeasurements((prev) => prev.filter((m) => m.id !== id));
-      } catch (error) {
-        console.error("Failed to delete measurement:", error);
-      }
-    } else {
-      const savedMeasures = localStorage.getItem("measurements");
-      if (savedMeasures) {
-        const list = JSON.parse(savedMeasures) as BodyMeasurement[];
-        localStorage.setItem("measurements", JSON.stringify(list.filter(m => m.id !== id)));
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await deleteDoc(doc(db, "users", user.uid, "body_measurements", id));
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (error) {
+          addToSyncQueue({
+            collection: "body_measurements",
+            docId: id,
+            action: "delete",
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "body_measurements",
+          docId: id,
+          action: "delete",
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
@@ -851,17 +1230,39 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const updateProfile = async (newProfile: UserProfile) => {
     setProfile(newProfile);
     localStorage.setItem("profile", JSON.stringify(newProfile));
+
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid), newProfile, { merge: true });
-      } catch (error) {
-        console.error("Failed to update profile in firestore:", error);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid), newProfile, { merge: true });
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (error) {
+          addToSyncQueue({
+            collection: "users",
+            docId: user.uid,
+            action: "set",
+            data: newProfile,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "users",
+          docId: user.uid,
+          action: "set",
+          data: newProfile,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
 
   const saveAssessment = async (assessmentData: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => {
-    const id = assessmentData.id || Math.random().toString(36).substring(2, 9);
+    const id = assessmentData.id || crypto.randomUUID();
     const newAssessment: FitnessAssessment = {
       ...assessmentData,
       id,
@@ -877,10 +1278,31 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     if (user) {
-      try {
-        await setDoc(doc(db, "users", user.uid, "assessments", id), newAssessment);
-      } catch (error) {
-        console.error("Failed to save assessment to firestore:", error);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await setDoc(doc(db, "users", user.uid, "assessments", id), newAssessment);
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (error) {
+          addToSyncQueue({
+            collection: "assessments",
+            docId: id,
+            action: "set",
+            data: newAssessment,
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "assessments",
+          docId: id,
+          action: "set",
+          data: newAssessment,
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
@@ -893,10 +1315,29 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
 
     if (user) {
-      try {
-        await deleteDoc(doc(db, "users", user.uid, "assessments", id));
-      } catch (error) {
-        console.error("Failed to delete assessment from firestore:", error);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        try {
+          await deleteDoc(doc(db, "users", user.uid, "assessments", id));
+          const count = getPendingSyncCount();
+          setPendingSyncCount(count);
+          setSyncStatus(count === 0 ? "synced" : "pending");
+        } catch (error) {
+          addToSyncQueue({
+            collection: "assessments",
+            docId: id,
+            action: "delete",
+          });
+          setPendingSyncCount(getPendingSyncCount());
+          setSyncStatus("pending");
+        }
+      } else {
+        addToSyncQueue({
+          collection: "assessments",
+          docId: id,
+          action: "delete",
+        });
+        setPendingSyncCount(getPendingSyncCount());
+        setSyncStatus("offline");
       }
     }
   };
@@ -944,7 +1385,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
         assessments,
         updateProfile,
         saveAssessment,
-        deleteAssessment
+        deleteAssessment,
+        isOnline,
+        syncStatus,
+        pendingSyncCount,
+        triggerSync
       }}
     >
       {children}

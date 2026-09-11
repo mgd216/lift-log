@@ -16,7 +16,7 @@ export default function RestTimerOverlay() {
   };
 
   return (
-    <div className="fixed bottom-16 left-0 right-0 z-40 mx-auto max-w-lg px-4 pb-2 animate-in slide-in-from-bottom duration-300">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] left-0 right-0 z-40 mx-auto max-w-lg px-4 pb-2 animate-in slide-in-from-bottom duration-300">
       <div className="flex items-center justify-between rounded-full border border-blue-500/30 bg-zinc-900/90 py-3 px-5 text-white shadow-lg shadow-black/40 backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-500/20 text-blue-400">

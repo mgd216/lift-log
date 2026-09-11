@@ -10,17 +10,24 @@ const inter = Inter({
 
 export const metadata: Metadata = {
   title: "LiftLog - Premium Workout Logger",
-  description: "Track your workouts, sets, and progress over time. A premium PWA workout tracker.",
+  description: "Track your workouts, sets, and progress over time. A premium PWA workout tracker with offline storage.",
+  applicationName: "LiftLog",
   manifest: "/manifest.json",
   icons: {
     icon: "/favicon.png",
     shortcut: "/favicon.png",
-    apple: "/icon-192.png",
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+      { url: "/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "LiftLog",
+  },
+  formatDetection: {
+    telephone: false,
   },
 };
 
@@ -30,6 +37,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

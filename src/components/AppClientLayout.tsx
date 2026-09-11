@@ -3,7 +3,9 @@
 import React from "react";
 import { usePathname } from "next/navigation";
 import { WorkoutProvider, useWorkout } from "@/context/WorkoutContext";
+import { PWAInstallProvider } from "@/context/PWAInstallContext";
 import RestTimerOverlay from "./RestTimerOverlay";
+import InstallPromptModal from "./InstallPromptModal";
 import { Dumbbell, History, Notebook, User2, Activity, WifiOff, RefreshCw } from "lucide-react";
 import Link from "next/link";
 
@@ -62,6 +64,9 @@ function InnerAppLayout({ children }: { children: React.ReactNode }) {
       {/* Floating Timer */}
       <RestTimerOverlay />
 
+      {/* PWA Installation Prompt Modal */}
+      <InstallPromptModal />
+
       {/* Bottom Tab Bar (Touch targeted with iOS safe area padding) */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 border-t border-zinc-800 bg-zinc-900/90 shadow-2xl backdrop-blur-lg pb-[env(safe-area-inset-bottom,0px)]">
         <div className="mx-auto flex h-16 max-w-lg items-center justify-around px-2">
@@ -93,7 +98,10 @@ function InnerAppLayout({ children }: { children: React.ReactNode }) {
 export default function AppClientLayout({ children }: { children: React.ReactNode }) {
   return (
     <WorkoutProvider>
-      <InnerAppLayout>{children}</InnerAppLayout>
+      <PWAInstallProvider>
+        <InnerAppLayout>{children}</InnerAppLayout>
+      </PWAInstallProvider>
     </WorkoutProvider>
   );
 }
+

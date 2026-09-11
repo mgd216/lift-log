@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { useWorkout, BodyMeasurement } from "@/context/WorkoutContext";
+import { useWorkout } from "@/context/WorkoutContext";
+import { usePWAInstall } from "@/context/PWAInstallContext";
 import {
   auth
 } from "@/lib/firebase";
@@ -10,9 +11,9 @@ import {
   GoogleAuthProvider, signInWithPopup
 } from "firebase/auth";
 import {
-  User2, Calendar, Settings, Heart, BarChart2, Plus,
-  ChevronRight, LogOut, X, Sparkles, Trophy, Dumbbell, Trash2,
-  Cloud, RefreshCw, Wifi, WifiOff, HardDrive
+  User2, Calendar, Settings, Heart, BarChart2,
+  ChevronRight, LogOut, X, Sparkles, Trophy, Trash2,
+  Cloud, RefreshCw, Wifi, WifiOff, HardDrive, Smartphone, Download, Check
 } from "lucide-react";
 
 export default function ProfilePage() {
@@ -37,6 +38,8 @@ export default function ProfilePage() {
     pendingSyncCount,
     triggerSync,
   } = useWorkout();
+
+  const { isStandalone, openPromptManually } = usePWAInstall();
 
   // Auth Inputs
   const [email, setEmail] = useState("");
@@ -462,6 +465,51 @@ export default function ProfilePage() {
             </div>
           </div>
 
+          {/* App Installation Card */}
+          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/20 p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-zinc-850 pb-2">
+              <div className="flex items-center gap-2">
+                <Smartphone className="h-4.5 w-4.5 text-blue-500" />
+                <h4 className="font-bold text-white text-xs uppercase tracking-wider">App Installation</h4>
+              </div>
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                isStandalone
+                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                  : "bg-blue-500/10 text-blue-400 border border-blue-500/20"
+              }`}>
+                {isStandalone ? "Installed" : "Web App"}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between py-1">
+              <div>
+                <h5 className="text-sm font-semibold text-white">
+                  {isStandalone ? "Installed as Standalone App" : "Save to Device"}
+                </h5>
+                <p className="text-[10px] text-zinc-450 mt-0.5">
+                  {isStandalone
+                    ? "Running full-screen from your home screen or desktop dock"
+                    : "Add to home screen or desktop for fast offline logging"}
+                </p>
+              </div>
+
+              {isStandalone ? (
+                <span className="flex items-center gap-1 text-xs font-bold text-emerald-400">
+                  <Check className="h-4 w-4" />
+                  <span>Active</span>
+                </span>
+              ) : (
+                <button
+                  onClick={openPromptManually}
+                  className="flex items-center gap-1.5 rounded-xl border border-blue-500/30 bg-blue-500/10 hover:bg-blue-500/20 text-blue-400 py-1.5 px-3 text-xs font-bold transition cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Install App</span>
+                </button>
+              )}
+            </div>
+          </div>
+
           {/* Integrations Card */}
           <div className="rounded-2xl border border-zinc-800 bg-zinc-900/20 p-5 space-y-4">
             <div className="flex items-center gap-2 border-b border-zinc-850 pb-2">
@@ -546,11 +594,20 @@ export default function ProfilePage() {
             <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
               Sync workouts to cloud metrics, build tailored routine profiles, and never lose your training history.
             </p>
-            <div className="pt-1">
+            <div className="pt-1 flex flex-col items-center gap-2">
               <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 text-[11px] font-bold text-emerald-400">
                 <HardDrive className="h-3.5 w-3.5" />
                 <span>Offline Local Storage Active — Your Data Is Saved On Device</span>
               </div>
+              {!isStandalone && (
+                <button
+                  onClick={openPromptManually}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 px-3 py-1 text-[11px] font-bold text-blue-400 hover:bg-blue-500/20 transition cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Install LiftLog to Home Screen / Desktop</span>
+                </button>
+              )}
             </div>
           </div>
 

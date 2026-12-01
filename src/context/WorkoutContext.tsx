@@ -39,6 +39,7 @@ import {
   readLocalProfile,
   readLocalAssessments,
   ensureSyncQueueDrained,
+  fetchGlobalExercisesFromFirestore,
   fetchExercisesFromFirestore,
   fetchTemplatesFromFirestore,
   fetchHistoryFromFirestore,
@@ -292,30 +293,31 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   // Once TanStack Query finishes restoring persisted cache, seed any missing keys from localStorage
-  // so upgrading users and guest/offline sessions immediately populate the QueryClient cache.
+  // with updatedAt: 0 so local fallback data renders immediately but always revalidates from Firestore.
   useEffect(() => {
     if (isRestoring || typeof window === "undefined") return;
 
+    const staleSeedOptions = { updatedAt: 0 };
     if (queryClient.getQueryData(workoutKeys.exercises(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.exercises(cacheUid), readLocalExercises());
+      queryClient.setQueryData(workoutKeys.exercises(cacheUid), readLocalExercises(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.templates(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.templates(cacheUid), readLocalTemplates());
+      queryClient.setQueryData(workoutKeys.templates(cacheUid), readLocalTemplates(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.history(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.history(cacheUid), readLocalHistory());
+      queryClient.setQueryData(workoutKeys.history(cacheUid), readLocalHistory(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.measurements(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.measurements(cacheUid), readLocalMeasurements());
+      queryClient.setQueryData(workoutKeys.measurements(cacheUid), readLocalMeasurements(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.pinnedNotes(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.pinnedNotes(cacheUid), readLocalPinnedNotes());
+      queryClient.setQueryData(workoutKeys.pinnedNotes(cacheUid), readLocalPinnedNotes(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.profile(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.profile(cacheUid), readLocalProfile());
+      queryClient.setQueryData(workoutKeys.profile(cacheUid), readLocalProfile(), staleSeedOptions);
     }
     if (queryClient.getQueryData(workoutKeys.assessments(cacheUid)) === undefined) {
-      queryClient.setQueryData(workoutKeys.assessments(cacheUid), readLocalAssessments());
+      queryClient.setQueryData(workoutKeys.assessments(cacheUid), readLocalAssessments(), staleSeedOptions);
     }
   }, [isRestoring, cacheUid, queryClient]);
 
@@ -330,11 +332,13 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Parallel TanStack Query hooks:
   // - Serve persisted/local data immediately on app launch (0ms blocking)
-  // - Sync with Firestore in the background once Firebase Auth resolves and device is online
+  // - Sync global exercises even when signed out, and full user data once Firebase Auth resolves
+  const canFetchGlobalExercises = Boolean(!loadingAuth && isOnline && !isRestoring);
   const exercisesQuery = useQuery({
     queryKey: workoutKeys.exercises(cacheUid),
-    queryFn: () => fetchExercisesFromFirestore(user!.uid),
-    enabled: canSyncFirestore,
+    queryFn: () =>
+      user ? fetchExercisesFromFirestore(user.uid) : fetchGlobalExercisesFromFirestore(),
+    enabled: user ? canSyncFirestore : canFetchGlobalExercises,
     refetchOnMount: "always",
   });
 

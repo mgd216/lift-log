@@ -125,6 +125,27 @@ export const ensureSyncQueueDrained = (uid: string) => {
 
 // Firestore fetchers (run in parallel via TanStack Query in the background)
 
+export const fetchGlobalExercisesFromFirestore = async (): Promise<Exercise[]> => {
+  const globalExSnap = await getDocs(collection(db, "exercises"));
+  const globalExs: Exercise[] = [];
+  globalExSnap.forEach((d) => globalExs.push(d.data() as Exercise));
+  const baseExercises = globalExs.length > 0 ? globalExs : GLOBAL_DEFAULT_EXERCISES;
+
+  const localCustom = safeReadJSON<Exercise[]>("custom_exercises", []);
+  const customList = Array.isArray(localCustom) ? localCustom : [];
+
+  if (typeof window !== "undefined") {
+    localStorage.setItem("global_exercises", JSON.stringify(baseExercises));
+  }
+
+  const seen = new Set<string>();
+  return [...baseExercises, ...customList].filter((ex) => {
+    if (!ex?.id || seen.has(ex.id)) return false;
+    seen.add(ex.id);
+    return true;
+  });
+};
+
 export const fetchExercisesFromFirestore = async (uid: string): Promise<Exercise[]> => {
   await ensureSyncQueueDrained(uid);
 
@@ -157,7 +178,12 @@ export const fetchExercisesFromFirestore = async (uid: string): Promise<Exercise
     localStorage.setItem("custom_exercises", JSON.stringify(userExs));
   }
 
-  return [...baseExercises, ...userExs];
+  const seen = new Set<string>();
+  return [...baseExercises, ...userExs].filter((ex) => {
+    if (!ex?.id || seen.has(ex.id)) return false;
+    seen.add(ex.id);
+    return true;
+  });
 };
 
 export const fetchTemplatesFromFirestore = async (uid: string): Promise<WorkoutTemplate[]> => {

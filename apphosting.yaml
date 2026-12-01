@@ -8,14 +8,14 @@ runConfig:
 
 env:
   - variable: NEXT_PUBLIC_FIREBASE_API_KEY
-    value: "AIzaSyCdYhPx5KyKvZ484lbGp9gyC6UApUv81S0"
+    value: "AIzaSyCQHIe-i6b07x0dinX4oiorOCCZMdDnxuU"
   - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-    value: "simplegym-c41dd.firebaseapp.com"
+    value: "lift-log-500815.firebaseapp.com"
   - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
-    value: "simplegym-c41dd"
+    value: "lift-log-500815"
   - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
-    value: "simplegym-c41dd.appspot.com"
+    value: "lift-log-500815.firebasestorage.app"
   - variable: NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
-    value: "734336171206"
+    value: "481068169063"
   - variable: NEXT_PUBLIC_FIREBASE_APP_ID
-    value: "1:734336171206:web:9fac017a31a9422c4c6bc7"
+    value: "1:481068169063:web:7bf8ae42766e021205e1c2"

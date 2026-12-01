@@ -46,7 +46,7 @@ async function seed() {
     console.log("Token refreshed successfully.");
   }
 
-  const projectId = "simplegym-c41dd";
+  const projectId = "lift-log-500815";
   console.log("Seeding default exercises into global collection via REST API...");
 
   for (const ex of GLOBAL_DEFAULT_EXERCISES) {

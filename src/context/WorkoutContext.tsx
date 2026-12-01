@@ -1,152 +1,80 @@
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useRef,
+  useCallback,
+  useMemo,
+} from "react";
 import { onAuthStateChanged, User } from "firebase/auth";
+import { doc, setDoc, deleteDoc } from "firebase/firestore";
 import {
-  collection, doc, getDoc, getDocs, setDoc, deleteDoc, updateDoc,
-  query, orderBy, limit
-} from "firebase/firestore";
+  useQuery,
+  useMutation,
+  useQueryClient,
+  useIsRestoring,
+  useIsFetching,
+  useIsMutating,
+} from "@tanstack/react-query";
 import { auth, db } from "@/lib/firebase";
 import {
   SyncStatus,
   addToSyncQueue,
-  processSyncQueue,
   getPendingSyncCount,
 } from "@/lib/syncQueue";
+import {
+  GLOBAL_DEFAULT_EXERCISES,
+  GLOBAL_DEFAULT_TEMPLATES,
+  LAST_UID_STORAGE_KEY,
+  deduplicateTemplates,
+  workoutKeys,
+  readLocalExercises,
+  readLocalTemplates,
+  readLocalHistory,
+  readLocalMeasurements,
+  readLocalPinnedNotes,
+  readLocalProfile,
+  readLocalAssessments,
+  ensureSyncQueueDrained,
+  fetchExercisesFromFirestore,
+  fetchTemplatesFromFirestore,
+  fetchHistoryFromFirestore,
+  fetchMeasurementsFromFirestore,
+  fetchPinnedNotesFromFirestore,
+  fetchProfileFromFirestore,
+  fetchAssessmentsFromFirestore,
+} from "@/lib/firestoreQueries";
+import type {
+  SetType,
+  SetLog,
+  WorkoutExerciseNote,
+  WorkoutLog,
+  Exercise,
+  TemplateSet,
+  TemplateExercise,
+  WorkoutTemplate,
+  BodyMeasurement,
+  UserProfile,
+  FitnessAssessment,
+  RestTimerState,
+} from "@/types/workout";
 
-export type SetType = "normal" | "warmup" | "drop" | "failure";
-
-export interface SetLog {
-  id: string;
-  exercise_id: string;
-  weight: number;
-  reps: number;
-  order: number;
-  set_type: SetType;
-  completed: boolean;
-  rest_time: number | null;
-  rpe?: number | null;
-}
-
-export interface WorkoutExerciseNote {
-  exercise_id: string;
-  note: string;
-}
-
-export interface WorkoutLog {
-  id: string;
-  routine_id: string | null;
-  start_time: string;
-  end_time: string | null;
-  sets: SetLog[];
-  notes: string;
-  exercise_notes: WorkoutExerciseNote[];
-}
-
-export interface Exercise {
-  id: string;
-  user_id: string | null;
-  name: string;
-  category: string;
-  body_part: string;
-  icon_url?: string;
-}
-
-export interface TemplateSet {
-  id: string;
-  set_type: SetType;
-  weight: number;
-  reps: number;
-  rest_time: number | null;
-}
-
-export interface TemplateExercise {
-  id: string;
-  exercise_id: string;
-  sets: TemplateSet[];
-}
-
-export interface WorkoutTemplate {
-  id: string;
-  user_id: string | null;
-  name: string;
-  notes: string;
-  exercises: TemplateExercise[];
-}
-
-export interface BodyMeasurement {
-  id: string;
-  user_id: string | null;
-  measurement_type: string;
-  value: number;
-  measured_at: string;
-}
-
-export interface UserProfile {
-  birthdate?: string; // YYYY-MM-DD
-  sex?: "male" | "female";
-}
-
-export interface FitnessAssessment {
-  id: string;
-  user_id: string | null;
-  date: string; // ISO date YYYY-MM-DD
-  calculatedAge: number;
-  sex: "male" | "female";
-  testType: "overheadSquat" | "shoulderFlexibility" | "strength" | "stepTest" | "fitTest";
-  
-  // Optional Body Composition (kept for general historical tracking compatibility)
-  weight?: number; // Stored in lbs
-  height?: number; // Stored in inches
-  bodyFat?: number; // percentage
-  bmi?: number;
-  
-  // Circumferences (stored in inches, optional)
-  circumferences?: {
-    neck?: number;
-    chest?: number;
-    shoulders?: number;
-    waist?: number;
-    hips?: number;
-    bicep?: number;
-    thigh?: number;
-    calf?: number;
-  };
-  
-  // Functional Movement
-  overheadSquat?: {
-    feetTurnOut: boolean;
-    kneesMoveInward: boolean;
-    lphcForwardLean: boolean;
-    lphcLowBackArches: boolean;
-    armsFallForward: boolean;
-  };
-  
-  shoulderFlexibility?: {
-    leftOverlap: boolean;
-    leftInches: number;
-    rightOverlap: boolean;
-    rightInches: number;
-  };
-  
-  // Strength & Endurance
-  strength?: {
-    pushUps: number;
-    wallSit: number; // seconds
-    plank: number; // seconds
-    sitUps: number;
-  };
-  
-  // Cardiovascular
-  stepTestPulse?: number;
-  fitTestNotes?: string;
-}
-
-interface RestTimerState {
-  duration: number;
-  timeLeft: number;
-  isRunning: boolean;
-}
+export type {
+  SetType,
+  SetLog,
+  WorkoutExerciseNote,
+  WorkoutLog,
+  Exercise,
+  TemplateSet,
+  TemplateExercise,
+  WorkoutTemplate,
+  BodyMeasurement,
+  UserProfile,
+  FitnessAssessment,
+};
 
 interface WorkoutContextType {
   user: User | null;
@@ -171,7 +99,10 @@ interface WorkoutContextType {
   addSet: (exerciseId: string, weight?: number, reps?: number, setType?: SetType) => void;
   removeSet: (setId: string) => void;
   toggleSetComplete: (setId: string) => void;
-  updateSet: (setId: string, fields: Partial<Pick<SetLog, "weight" | "reps" | "set_type" | "rest_time" | "rpe">>) => void;
+  updateSet: (
+    setId: string,
+    fields: Partial<Pick<SetLog, "weight" | "reps" | "set_type" | "rest_time" | "rpe">>
+  ) => void;
   cancelActiveWorkout: () => void;
   finishWorkout: () => Promise<void>;
   deleteHistoryWorkout: (workoutId: string) => Promise<void>;
@@ -204,7 +135,9 @@ interface WorkoutContextType {
 
   // Profiles & Assessments
   updateProfile: (profile: UserProfile) => Promise<void>;
-  saveAssessment: (assessment: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => Promise<void>;
+  saveAssessment: (
+    assessment: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }
+  ) => Promise<void>;
   deleteAssessment: (assessmentId: string) => Promise<void>;
 
   // Offline & Sync
@@ -216,38 +149,54 @@ interface WorkoutContextType {
 
 const WorkoutContext = createContext<WorkoutContextType | undefined>(undefined);
 
-const GLOBAL_DEFAULT_EXERCISES: Exercise[] = [
-  { id: "1", user_id: null, name: "Bench Press", category: "barbell", body_part: "chest" },
-  { id: "2", user_id: null, name: "Squat", category: "barbell", body_part: "legs" },
-  { id: "3", user_id: null, name: "Deadlift", category: "barbell", body_part: "legs" },
-  { id: "4", user_id: null, name: "Overhead Press", category: "barbell", body_part: "shoulders" },
-  { id: "5", user_id: null, name: "Bicep Curl", category: "dumbbell", body_part: "arms" },
-  { id: "6", user_id: null, name: "Lat Pulldown", category: "machine", body_part: "back" },
-  { id: "7", user_id: null, name: "Tricep Pushdown", category: "machine", body_part: "arms" }
-];
-
-const GLOBAL_DEFAULT_TEMPLATES: WorkoutTemplate[] = [];
-
 const MEASUREMENT_TYPES = [
-  "Weight", "Body Fat", "Caloric Intake", "Chest",
-  "Biceps (L)", "Biceps (R)", "Forearms (L)", "Forearms (R)",
-  "Waist", "Hips", "Thighs (L)", "Thighs (R)", "Calves (L)", "Calves (R)",
-  "Shoulders", "Neck"
+  "Weight",
+  "Body Fat",
+  "Caloric Intake",
+  "Chest",
+  "Biceps (L)",
+  "Biceps (R)",
+  "Forearms (L)",
+  "Forearms (R)",
+  "Waist",
+  "Hips",
+  "Thighs (L)",
+  "Thighs (R)",
+  "Calves (L)",
+  "Calves (R)",
+  "Shoulders",
+  "Neck",
 ];
 
-const deduplicateTemplates = (templatesList: WorkoutTemplate[]): WorkoutTemplate[] => {
-  const seen = new Set<string>();
-  return templatesList.filter((temp) => {
-    if (!temp.id) return false;
-    if (seen.has(temp.id)) return false;
-    seen.add(temp.id);
-    return true;
-  });
+interface LocalSnapshot {
+  exercises: Exercise[];
+  templates: WorkoutTemplate[];
+  history: WorkoutLog[];
+  measurements: BodyMeasurement[];
+  pinnedNotes: Record<string, string>;
+  profile: UserProfile | null;
+  assessments: FitnessAssessment[];
+}
+
+const EMPTY_LOCAL_SNAPSHOT: LocalSnapshot = {
+  exercises: GLOBAL_DEFAULT_EXERCISES,
+  templates: GLOBAL_DEFAULT_TEMPLATES,
+  history: [],
+  measurements: [],
+  pinnedNotes: {},
+  profile: null,
+  assessments: [],
 };
 
 export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const queryClient = useQueryClient();
+  const isRestoring = useIsRestoring();
+  const activeQueryFetches = useIsFetching({ queryKey: workoutKeys.all });
+  const activeMutations = useIsMutating();
+
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const [lastKnownUid, setLastKnownUid] = useState<string>("local");
 
   // App settings state
   const [weightUnit, setWeightUnitState] = useState<"lbs" | "kg">("lbs");
@@ -256,26 +205,26 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   // Offline & Sync state
   const [isOnline, setIsOnline] = useState<boolean>(true);
-  const [syncStatus, setSyncStatus] = useState<SyncStatus>("synced");
   const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [isManualSyncing, setIsManualSyncing] = useState<boolean>(false);
 
-  // App core state
+  // Active in-progress workout (local-only until finished)
   const [activeWorkout, setActiveWorkout] = useState<WorkoutLog | null>(null);
-  const [history, setHistory] = useState<WorkoutLog[]>([]);
-  const [measurements, setMeasurements] = useState<BodyMeasurement[]>([]);
-  const [exercises, setExercises] = useState<Exercise[]>(GLOBAL_DEFAULT_EXERCISES);
-  const [templates, setTemplates] = useState<WorkoutTemplate[]>(GLOBAL_DEFAULT_TEMPLATES);
-  const [pinnedNotes, setPinnedNotes] = useState<Record<string, string>>({});
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [assessments, setAssessments] = useState<FitnessAssessment[]>([]);
+
+  // Immediate localStorage snapshot for instant first-frame paint before auth/Firestore resolves
+  const [localSnapshot, setLocalSnapshot] = useState<LocalSnapshot>(EMPTY_LOCAL_SNAPSHOT);
 
   // Timer State
   const [restTimer, setRestTimer] = useState<RestTimerState>({
     duration: 120,
     timeLeft: 0,
-    isRunning: false
+    isRunning: false,
   });
   const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Effective cache scope: immediately targets the last authenticated user's persisted cache on mount
+  const cacheUid = user?.uid ?? lastKnownUid;
+  const canSyncFirestore = Boolean(user && isOnline && !isRestoring);
 
   // Save settings helpers
   const setWeightUnit = (unit: "lbs" | "kg") => {
@@ -286,7 +235,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const setDefaultRestDuration = (duration: number) => {
     setDefaultRestDurationState(duration);
     localStorage.setItem("defaultRestDuration", String(duration));
-    setRestTimer(prev => ({ ...prev, duration }));
+    setRestTimer((prev) => ({ ...prev, duration }));
   };
 
   const setHapticsEnabled = (enabled: boolean) => {
@@ -294,9 +243,14 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localStorage.setItem("hapticsEnabled", String(enabled));
   };
 
-  // Load settings and offline queue on client mount
+  // Load settings, local snapshot, and lastKnownUid immediately on client mount
   useEffect(() => {
-    const loadSettings = () => {
+    const loadLocalState = () => {
+      const savedLastUid = localStorage.getItem(LAST_UID_STORAGE_KEY);
+      if (savedLastUid) {
+        setLastKnownUid(savedLastUid);
+      }
+
       const savedUnit = localStorage.getItem("weightUnit") as "lbs" | "kg" | null;
       if (savedUnit) setWeightUnitState(savedUnit);
 
@@ -304,7 +258,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (savedRest) {
         const restVal = parseInt(savedRest);
         setDefaultRestDurationState(restVal);
-        setRestTimer(prev => ({ ...prev, duration: restVal }));
+        setRestTimer((prev) => ({ ...prev, duration: restVal }));
       }
 
       const savedHaptics = localStorage.getItem("hapticsEnabled");
@@ -314,27 +268,56 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       if (savedActive) {
         try {
           setActiveWorkout(JSON.parse(savedActive));
-        } catch (e) {
+        } catch {
           localStorage.removeItem("activeWorkout");
         }
       }
 
+      setLocalSnapshot({
+        exercises: readLocalExercises(),
+        templates: readLocalTemplates(),
+        history: readLocalHistory(),
+        measurements: readLocalMeasurements(),
+        pinnedNotes: readLocalPinnedNotes(),
+        profile: readLocalProfile(),
+        assessments: readLocalAssessments(),
+      });
+
       if (typeof navigator !== "undefined") {
-        const online = navigator.onLine;
-        setIsOnline(online);
-        const count = getPendingSyncCount();
-        setPendingSyncCount(count);
-        if (!online) {
-          setSyncStatus("offline");
-        } else if (count > 0) {
-          setSyncStatus("pending");
-        } else {
-          setSyncStatus("synced");
-        }
+        setIsOnline(navigator.onLine);
+        setPendingSyncCount(getPendingSyncCount());
       }
     };
-    Promise.resolve().then(loadSettings);
+    Promise.resolve().then(loadLocalState);
   }, []);
+
+  // Once TanStack Query finishes restoring persisted cache, seed any missing keys from localStorage
+  // so upgrading users and guest/offline sessions immediately populate the QueryClient cache.
+  useEffect(() => {
+    if (isRestoring || typeof window === "undefined") return;
+
+    if (queryClient.getQueryData(workoutKeys.exercises(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.exercises(cacheUid), readLocalExercises());
+    }
+    if (queryClient.getQueryData(workoutKeys.templates(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.templates(cacheUid), readLocalTemplates());
+    }
+    if (queryClient.getQueryData(workoutKeys.history(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.history(cacheUid), readLocalHistory());
+    }
+    if (queryClient.getQueryData(workoutKeys.measurements(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.measurements(cacheUid), readLocalMeasurements());
+    }
+    if (queryClient.getQueryData(workoutKeys.pinnedNotes(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.pinnedNotes(cacheUid), readLocalPinnedNotes());
+    }
+    if (queryClient.getQueryData(workoutKeys.profile(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.profile(cacheUid), readLocalProfile());
+    }
+    if (queryClient.getQueryData(workoutKeys.assessments(cacheUid)) === undefined) {
+      queryClient.setQueryData(workoutKeys.assessments(cacheUid), readLocalAssessments());
+    }
+  }, [isRestoring, cacheUid, queryClient]);
 
   // Persist active workout to localStorage immediately
   useEffect(() => {
@@ -345,318 +328,135 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [activeWorkout]);
 
-  const loadLocalFallbackData = useCallback(() => {
-    const savedMeasures = localStorage.getItem("measurements");
-    if (savedMeasures) {
-      try {
-        setMeasurements(JSON.parse(savedMeasures));
-      } catch (e) {
-        setMeasurements([]);
-      }
-    } else {
-      setMeasurements([]);
-    }
+  // Parallel TanStack Query hooks:
+  // - Serve persisted/local data immediately on app launch (0ms blocking)
+  // - Sync with Firestore in the background once Firebase Auth resolves and device is online
+  const exercisesQuery = useQuery({
+    queryKey: workoutKeys.exercises(cacheUid),
+    queryFn: () => fetchExercisesFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedHistory = localStorage.getItem("history");
-    if (savedHistory) {
-      try {
-        setHistory(JSON.parse(savedHistory));
-      } catch (e) {
-        setHistory([]);
-      }
-    } else {
-      setHistory([]);
-    }
+  const templatesQuery = useQuery({
+    queryKey: workoutKeys.templates(cacheUid),
+    queryFn: () => fetchTemplatesFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedCustomEx = localStorage.getItem("custom_exercises");
-    if (savedCustomEx) {
-      try {
-        setExercises([...GLOBAL_DEFAULT_EXERCISES, ...JSON.parse(savedCustomEx)]);
-      } catch (e) {
-        setExercises(GLOBAL_DEFAULT_EXERCISES);
-      }
-    } else {
-      setExercises(GLOBAL_DEFAULT_EXERCISES);
-    }
+  const historyQuery = useQuery({
+    queryKey: workoutKeys.history(cacheUid),
+    queryFn: () => fetchHistoryFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedCustomTemplates = localStorage.getItem("custom_templates");
-    if (savedCustomTemplates) {
-      try {
-        const parsed = JSON.parse(savedCustomTemplates);
-        if (Array.isArray(parsed)) {
-          setTemplates(deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...parsed]));
-        }
-      } catch (e) {
-        console.error("Failed to parse custom templates:", e);
-        setTemplates(deduplicateTemplates(GLOBAL_DEFAULT_TEMPLATES));
-      }
-    } else {
-      setTemplates(deduplicateTemplates(GLOBAL_DEFAULT_TEMPLATES));
-    }
+  const measurementsQuery = useQuery({
+    queryKey: workoutKeys.measurements(cacheUid),
+    queryFn: () => fetchMeasurementsFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedNotes = localStorage.getItem("pinned_notes");
-    if (savedNotes) {
-      try {
-        setPinnedNotes(JSON.parse(savedNotes));
-      } catch (e) {
-        setPinnedNotes({});
-      }
-    } else {
-      setPinnedNotes({});
-    }
+  const pinnedNotesQuery = useQuery({
+    queryKey: workoutKeys.pinnedNotes(cacheUid),
+    queryFn: () => fetchPinnedNotesFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedProfile = localStorage.getItem("profile");
-    if (savedProfile) {
-      try {
-        setProfile(JSON.parse(savedProfile));
-      } catch (e) {
-        setProfile({});
-      }
-    } else {
-      setProfile({});
-    }
+  const profileQuery = useQuery({
+    queryKey: workoutKeys.profile(cacheUid),
+    queryFn: () => fetchProfileFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-    const savedAssessments = localStorage.getItem("assessments");
-    if (savedAssessments) {
-      try {
-        setAssessments(JSON.parse(savedAssessments));
-      } catch (e) {
-        setAssessments([]);
-      }
-    } else {
-      setAssessments([]);
-    }
-  }, []);
+  const assessmentsQuery = useQuery({
+    queryKey: workoutKeys.assessments(cacheUid),
+    queryFn: () => fetchAssessmentsFromFirestore(user!.uid),
+    enabled: canSyncFirestore,
+    refetchOnMount: "always",
+  });
 
-  const syncUserData = useCallback(async (uid: string) => {
-    try {
-      setSyncStatus("syncing");
+  // Resolved data: persisted TanStack Query cache first, falling back to immediate local snapshot
+  const exercises = exercisesQuery.data ?? localSnapshot.exercises;
+  const templates = templatesQuery.data ?? localSnapshot.templates;
+  const history = historyQuery.data ?? localSnapshot.history;
+  const measurements = measurementsQuery.data ?? localSnapshot.measurements;
+  const pinnedNotes = pinnedNotesQuery.data ?? localSnapshot.pinnedNotes;
+  const profile = profileQuery.data ?? localSnapshot.profile;
+  const assessments = assessmentsQuery.data ?? localSnapshot.assessments;
 
-      // 0. Drain any pending offline queue items first
-      await processSyncQueue(uid);
-
-      // 1. Fetch global exercises from Firestore
-      const globalExSnap = await getDocs(collection(db, "exercises"));
-      const globalExs: Exercise[] = [];
-      globalExSnap.forEach((doc) => {
-        globalExs.push(doc.data() as Exercise);
+  // Refresh pending sync count whenever background fetches settle
+  useEffect(() => {
+    if (activeQueryFetches === 0 && activeMutations === 0 && typeof window !== "undefined") {
+      Promise.resolve().then(() => {
+        setPendingSyncCount(getPendingSyncCount());
       });
-      const baseExercises = globalExs.length > 0 ? globalExs : GLOBAL_DEFAULT_EXERCISES;
-
-      // 2. Fetch custom exercises
-      const exSnap = await getDocs(collection(db, "users", uid, "exercises"));
-      const userExs: Exercise[] = [];
-      exSnap.forEach((doc) => {
-        userExs.push(doc.data() as Exercise);
-      });
-
-      // Merge local custom exercises if any were created offline/guest
-      const savedCustomEx = localStorage.getItem("custom_exercises");
-      if (savedCustomEx) {
-        try {
-          const localExs: Exercise[] = JSON.parse(savedCustomEx);
-          for (const lex of localExs) {
-            if (!userExs.some(ue => ue.id === lex.id)) {
-              const mergedEx = { ...lex, user_id: uid };
-              userExs.push(mergedEx);
-              await setDoc(doc(db, "users", uid, "exercises", lex.id), mergedEx);
-            }
-          }
-        } catch (e) {
-          console.error("Error migrating local custom exercises:", e);
-        }
-      }
-      setExercises([...baseExercises, ...userExs]);
-      localStorage.setItem("custom_exercises", JSON.stringify(userExs));
-
-      // 3. Fetch templates
-      const tempSnap = await getDocs(collection(db, "users", uid, "templates"));
-      const userTemps: WorkoutTemplate[] = [];
-      tempSnap.forEach((doc) => {
-        userTemps.push(doc.data() as WorkoutTemplate);
-      });
-
-      // Merge local custom templates if any were created offline/guest
-      const savedCustomTemplates = localStorage.getItem("custom_templates");
-      if (savedCustomTemplates) {
-        try {
-          const localTemps: WorkoutTemplate[] = JSON.parse(savedCustomTemplates);
-          for (const ltemp of localTemps) {
-            if (!userTemps.some(ut => ut.id === ltemp.id)) {
-              const mergedTemp = { ...ltemp, user_id: uid };
-              userTemps.push(mergedTemp);
-              await setDoc(doc(db, "users", uid, "templates", ltemp.id), mergedTemp);
-            }
-          }
-        } catch (e) {
-          console.error("Error migrating local templates:", e);
-        }
-      }
-      const dedupedTemps = deduplicateTemplates([...GLOBAL_DEFAULT_TEMPLATES, ...userTemps]);
-      setTemplates(dedupedTemps);
-      localStorage.setItem("custom_templates", JSON.stringify(userTemps));
-
-      // 4. Fetch workout logs (history) ordered by start_time desc
-      const histSnap = await getDocs(collection(db, "users", uid, "workout_logs"));
-      const userHist: WorkoutLog[] = [];
-      histSnap.forEach((doc) => {
-        userHist.push(doc.data() as WorkoutLog);
-      });
-
-      // Merge local history if any workouts were logged offline/guest
-      const savedHistory = localStorage.getItem("history");
-      if (savedHistory) {
-        try {
-          const localHist: WorkoutLog[] = JSON.parse(savedHistory);
-          for (const lhist of localHist) {
-            if (!userHist.some(uh => uh.id === lhist.id)) {
-              userHist.push(lhist);
-              await setDoc(doc(db, "users", uid, "workout_logs", lhist.id), lhist);
-            }
-          }
-        } catch (e) {
-          console.error("Error migrating local history:", e);
-        }
-      }
-      userHist.sort((a, b) => new Date(b.start_time).getTime() - new Date(a.start_time).getTime());
-      setHistory(userHist);
-      localStorage.setItem("history", JSON.stringify(userHist));
-
-      // 5. Fetch body measurements
-      const measureSnap = await getDocs(collection(db, "users", uid, "body_measurements"));
-      const userMeasures: BodyMeasurement[] = [];
-      measureSnap.forEach((doc) => {
-        userMeasures.push(doc.data() as BodyMeasurement);
-      });
-
-      // Merge local measurements
-      const savedMeasures = localStorage.getItem("measurements");
-      if (savedMeasures) {
-        try {
-          const localMeasures: BodyMeasurement[] = JSON.parse(savedMeasures);
-          for (const lm of localMeasures) {
-            if (!userMeasures.some(um => um.id === lm.id)) {
-              const mergedM = { ...lm, user_id: uid };
-              userMeasures.push(mergedM);
-              await setDoc(doc(db, "users", uid, "body_measurements", lm.id), mergedM);
-            }
-          }
-        } catch (e) {
-          console.error("Error migrating local measurements:", e);
-        }
-      }
-      userMeasures.sort((a, b) => new Date(b.measured_at).getTime() - new Date(a.measured_at).getTime());
-      setMeasurements(userMeasures);
-      localStorage.setItem("measurements", JSON.stringify(userMeasures));
-
-      // 6. Fetch pinned notes
-      const notesDoc = await getDoc(doc(db, "users", uid, "pinned_notes", "main"));
-      let mergedNotes: Record<string, string> = {};
-      if (notesDoc.exists()) {
-        mergedNotes = notesDoc.data() as Record<string, string>;
-      }
-      const savedNotes = localStorage.getItem("pinned_notes");
-      if (savedNotes) {
-        try {
-          const localNotes = JSON.parse(savedNotes);
-          mergedNotes = { ...localNotes, ...mergedNotes };
-        } catch (e) {}
-      }
-      setPinnedNotes(mergedNotes);
-      localStorage.setItem("pinned_notes", JSON.stringify(mergedNotes));
-
-      // 7. Fetch user profile
-      const userDoc = await getDoc(doc(db, "users", uid));
-      let profileData: UserProfile = {};
-      if (userDoc.exists()) {
-        profileData = userDoc.data() as UserProfile;
-      }
-      const savedProfile = localStorage.getItem("profile");
-      if (savedProfile) {
-        try {
-          const localProfile = JSON.parse(savedProfile);
-          profileData = { ...localProfile, ...profileData };
-        } catch (e) {}
-      }
-      setProfile(profileData);
-      localStorage.setItem("profile", JSON.stringify(profileData));
-
-      // 8. Fetch fitness assessments
-      const assessSnap = await getDocs(collection(db, "users", uid, "assessments"));
-      const userAssessments: FitnessAssessment[] = [];
-      assessSnap.forEach((doc) => {
-        userAssessments.push(doc.data() as FitnessAssessment);
-      });
-
-      const savedAssessments = localStorage.getItem("assessments");
-      if (savedAssessments) {
-        try {
-          const localAssessments: FitnessAssessment[] = JSON.parse(savedAssessments);
-          for (const la of localAssessments) {
-            if (!userAssessments.some(ua => ua.id === la.id)) {
-              const mergedA = { ...la, user_id: uid };
-              userAssessments.push(mergedA);
-              await setDoc(doc(db, "users", uid, "assessments", la.id), mergedA);
-            }
-          }
-        } catch (e) {
-          console.error("Error migrating local assessments:", e);
-        }
-      }
-      userAssessments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      setAssessments(userAssessments);
-      localStorage.setItem("assessments", JSON.stringify(userAssessments));
-
-      const count = getPendingSyncCount();
-      setPendingSyncCount(count);
-      setSyncStatus(count === 0 ? "synced" : "pending");
-    } catch (error) {
-      console.warn("Firestore loading error, falling back to local cache:", error);
-      loadLocalFallbackData();
-      const count = getPendingSyncCount();
-      setPendingSyncCount(count);
-      setSyncStatus(navigator.onLine ? (count > 0 ? "pending" : "synced") : "offline");
     }
-  }, [loadLocalFallbackData]);
+  }, [activeQueryFetches, activeMutations]);
+
+  // Derived syncStatus reflects live TanStack Query background sync & offline queue
+  const syncStatus: SyncStatus = useMemo(() => {
+    if (!isOnline) return "offline";
+    if (isManualSyncing || activeQueryFetches > 0 || activeMutations > 0) return "syncing";
+    if (pendingSyncCount > 0) return "pending";
+    return "synced";
+  }, [isOnline, isManualSyncing, activeQueryFetches, activeMutations, pendingSyncCount]);
 
   // Auth State Listener
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setLoadingAuth(false);
 
       if (currentUser) {
-        // Fetch and merge user data with local cache
-        await syncUserData(currentUser.uid);
+        localStorage.setItem(LAST_UID_STORAGE_KEY, currentUser.uid);
+        setLastKnownUid(currentUser.uid);
       } else {
-        // Load local offline data
-        loadLocalFallbackData();
-        const count = getPendingSyncCount();
-        setPendingSyncCount(count);
-        setSyncStatus(navigator.onLine ? "synced" : "offline");
+        localStorage.removeItem(LAST_UID_STORAGE_KEY);
+        setLastKnownUid("local");
+        setPendingSyncCount(getPendingSyncCount());
       }
     });
 
     return () => unsubscribe();
-  }, [syncUserData, loadLocalFallbackData]);
+  }, []);
+
+  // Trigger a full background sync (drain offline queue + refetch all user queries in parallel)
+  const triggerSync = useCallback(async () => {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOnline(false);
+      return;
+    }
+    if (!user) return;
+
+    setIsManualSyncing(true);
+    try {
+      await ensureSyncQueueDrained(user.uid);
+      await queryClient.refetchQueries({ queryKey: workoutKeys.scope(user.uid) });
+    } catch (err) {
+      console.warn("Background sync encountered an error:", err);
+    } finally {
+      setPendingSyncCount(getPendingSyncCount());
+      setIsManualSyncing(false);
+    }
+  }, [user, queryClient]);
 
   // Online / Offline Connectivity & Auto-Sync Listener
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
       if (user) {
-        setSyncStatus("syncing");
-        await processSyncQueue(user.uid);
-        await syncUserData(user.uid);
-      } else {
-        setSyncStatus("synced");
+        await triggerSync();
       }
       setPendingSyncCount(getPendingSyncCount());
     };
 
     const handleOffline = () => {
       setIsOnline(false);
-      setSyncStatus("offline");
     };
 
     window.addEventListener("online", handleOnline);
@@ -666,60 +466,48 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
     };
-  }, [user, syncUserData]);
-
-  // Manual Trigger Sync
-  const triggerSync = async () => {
-    if (!navigator.onLine) {
-      setSyncStatus("offline");
-      return;
-    }
-    if (user) {
-      setSyncStatus("syncing");
-      await processSyncQueue(user.uid);
-      await syncUserData(user.uid);
-      const count = getPendingSyncCount();
-      setPendingSyncCount(count);
-      setSyncStatus(count === 0 ? "synced" : "pending");
-    }
-  };
+  }, [user, triggerSync]);
 
   // Timer Handlers
-  const startRestTimer = (customDuration?: number) => {
-    stopRestTimer();
-    const durationVal = customDuration !== undefined ? customDuration : defaultRestDuration;
-
-    setRestTimer(prev => ({
-      ...prev,
-      timeLeft: durationVal,
-      isRunning: true
-    }));
-
-    timerIntervalRef.current = setInterval(() => {
-      setRestTimer((prev) => {
-        if (prev.timeLeft > 1) {
-          return { ...prev, timeLeft: prev.timeLeft - 1 };
-        } else {
-          stopRestTimer();
-          // Trigger Haptic feedback/Sound
-          if (hapticsEnabled) {
-            try {
-              navigator.vibrate?.([200, 100, 200]);
-            } catch (e) { }
-          }
-          return { ...prev, timeLeft: 0, isRunning: false };
-        }
-      });
-    }, 1000);
-  };
-
-  const stopRestTimer = () => {
+  const stopRestTimer = useCallback(() => {
     if (timerIntervalRef.current) {
       clearInterval(timerIntervalRef.current);
       timerIntervalRef.current = null;
     }
-    setRestTimer(prev => ({ ...prev, timeLeft: 0, isRunning: false }));
-  };
+    setRestTimer((prev) => ({ ...prev, timeLeft: 0, isRunning: false }));
+  }, []);
+
+  const startRestTimer = useCallback(
+    (customDuration?: number) => {
+      stopRestTimer();
+      const durationVal = customDuration !== undefined ? customDuration : defaultRestDuration;
+
+      setRestTimer((prev) => ({
+        ...prev,
+        timeLeft: durationVal,
+        isRunning: true,
+      }));
+
+      timerIntervalRef.current = setInterval(() => {
+        setRestTimer((prev) => {
+          if (prev.timeLeft > 1) {
+            return { ...prev, timeLeft: prev.timeLeft - 1 };
+          } else {
+            stopRestTimer();
+            if (hapticsEnabled) {
+              try {
+                navigator.vibrate?.([200, 100, 200]);
+              } catch {
+                // Ignore vibration errors on unsupported browsers
+              }
+            }
+            return { ...prev, timeLeft: 0, isRunning: false };
+          }
+        });
+      }, 1000);
+    },
+    [defaultRestDuration, hapticsEnabled, stopRestTimer]
+  );
 
   const adjustTimer = (seconds: number) => {
     setRestTimer((prev) => {
@@ -737,7 +525,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       end_time: null,
       sets: [],
       notes: "",
-      exercise_notes: []
+      exercise_notes: [],
     });
     stopRestTimer();
   };
@@ -746,11 +534,12 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const newWorkout: WorkoutLog = {
       id: crypto.randomUUID(),
       routine_id: template.id,
+      routine_name: template.name,
       start_time: new Date().toISOString(),
       end_time: null,
       sets: [],
       notes: template.notes || "",
-      exercise_notes: []
+      exercise_notes: [],
     };
 
     template.exercises.forEach((ex) => {
@@ -763,7 +552,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           order: idx + 1,
           set_type: set.set_type,
           completed: false,
-          rest_time: set.rest_time || defaultRestDuration
+          rest_time: set.rest_time || defaultRestDuration,
         });
       });
     });
@@ -785,14 +574,14 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
       order: exerciseSets.length + 1,
       set_type: setType,
       completed: false,
-      rest_time: defaultRestDuration
+      rest_time: defaultRestDuration,
     };
 
-    setActiveWorkout(prev => {
+    setActiveWorkout((prev) => {
       if (!prev) return null;
       return {
         ...prev,
-        sets: [...prev.sets, newSet]
+        sets: [...prev.sets, newSet],
       };
     });
   };
@@ -802,11 +591,11 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     setActiveWorkout((prev) => {
       if (!prev) return null;
-      const targetIndex = prev.sets.findIndex(s => s.id === setId);
+      const targetIndex = prev.sets.findIndex((s) => s.id === setId);
       if (targetIndex === -1) return prev;
 
       const removedSet = prev.sets[targetIndex];
-      const updatedSets = prev.sets.filter(s => s.id !== setId);
+      const updatedSets = prev.sets.filter((s) => s.id !== setId);
 
       // Re-index remaining sets for that exercise
       let counter = 1;
@@ -832,7 +621,6 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           const completedVal = !set.completed;
 
           if (completedVal) {
-            // Trigger rest timer
             setTimeout(() => {
               const timerVal = set.rest_time || defaultRestDuration;
               startRestTimer(timerVal);
@@ -850,7 +638,10 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const updateSet = (setId: string, fields: Partial<Pick<SetLog, "weight" | "reps" | "set_type" | "rest_time" | "rpe">>) => {
+  const updateSet = (
+    setId: string,
+    fields: Partial<Pick<SetLog, "weight" | "reps" | "set_type" | "rest_time" | "rpe">>
+  ) => {
     if (!activeWorkout) return;
 
     setActiveWorkout((prev) => {
@@ -870,33 +661,17 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     stopRestTimer();
   };
 
-  const finishWorkout = async () => {
-    if (!activeWorkout) return;
+  // --- TanStack Query Mutations with Optimistic Local Updates & Offline Queue Fallback ---
 
-    const endTimeVal = new Date().toISOString();
-    const completedWorkout: WorkoutLog = {
-      ...activeWorkout,
-      end_time: endTimeVal
-    };
-
-    // 1. Update state locally
-    const updatedHistory = [completedWorkout, ...history];
-    setHistory(updatedHistory);
-    setActiveWorkout(null);
-    stopRestTimer();
-
-    // 2. Persist locally to localStorage immediately
-    localStorage.setItem("history", JSON.stringify(updatedHistory));
-
-    // 3. Sync to cloud or queue offline
-    if (user) {
+  const finishWorkoutMutation = useMutation({
+    mutationFn: async (completedWorkout: WorkoutLog) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
-          setSyncStatus("syncing");
-          await setDoc(doc(db, "users", user.uid, "workout_logs", completedWorkout.id), completedWorkout);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
+          await setDoc(
+            doc(db, "users", user.uid, "workout_logs", completedWorkout.id),
+            completedWorkout
+          );
         } catch (err) {
           console.warn("Direct cloud sync failed, queueing workout for background sync:", err);
           addToSyncQueue({
@@ -905,8 +680,6 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
             action: "set",
             data: completedWorkout,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -915,32 +688,50 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: completedWorkout,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (completedWorkout) => {
+      const updatedHistory = [completedWorkout, ...history];
+      queryClient.setQueryData<WorkoutLog[]>(workoutKeys.history(cacheUid), updatedHistory);
+      localStorage.setItem("history", JSON.stringify(updatedHistory));
+      setActiveWorkout(null);
+      stopRestTimer();
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const finishWorkout = async () => {
+    if (!activeWorkout) return;
+
+    const endTimeVal = new Date().toISOString();
+    const matchedTemplate = activeWorkout.routine_id
+      ? templates.find((t) => t.id === activeWorkout.routine_id)
+      : undefined;
+    const completedWorkout: WorkoutLog = {
+      ...activeWorkout,
+      ...(matchedTemplate && !activeWorkout.routine_name
+        ? { routine_name: matchedTemplate.name }
+        : {}),
+      end_time: endTimeVal,
+    };
+
+    await finishWorkoutMutation.mutateAsync(completedWorkout);
   };
 
-  const deleteHistoryWorkout = async (workoutId: string) => {
-    const updated = history.filter(w => w.id !== workoutId);
-    setHistory(updated);
-    localStorage.setItem("history", JSON.stringify(updated));
-
-    if (user) {
+  const deleteHistoryWorkoutMutation = useMutation({
+    mutationFn: async (workoutId: string) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await deleteDoc(doc(db, "users", user.uid, "workout_logs", workoutId));
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "workout_logs",
             docId: workoutId,
             action: "delete",
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -948,16 +739,26 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           docId: workoutId,
           action: "delete",
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (workoutId) => {
+      const updated = history.filter((w) => w.id !== workoutId);
+      queryClient.setQueryData<WorkoutLog[]>(workoutKeys.history(cacheUid), updated);
+      localStorage.setItem("history", JSON.stringify(updated));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const deleteHistoryWorkout = async (workoutId: string) => {
+    await deleteHistoryWorkoutMutation.mutateAsync(workoutId);
   };
 
   // Notes
   const setWorkoutNote = (note: string) => {
     if (!activeWorkout) return;
-    setActiveWorkout(prev => prev ? { ...prev, notes: note } : null);
+    setActiveWorkout((prev) => (prev ? { ...prev, notes: note } : null));
   };
 
   const setExerciseNote = (exerciseId: string, note: string) => {
@@ -978,27 +779,19 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   };
 
-  const savePinnedNote = async (exerciseId: string, note: string) => {
-    const updated = { ...pinnedNotes, [exerciseId]: note };
-    setPinnedNotes(updated);
-    localStorage.setItem("pinned_notes", JSON.stringify(updated));
-
-    if (user) {
+  const savePinnedNoteMutation = useMutation({
+    mutationFn: async (updated: Record<string, string>) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await setDoc(doc(db, "users", user.uid, "pinned_notes", "main"), updated);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "pinned_notes",
             docId: "main",
             action: "set",
             data: updated,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1007,44 +800,36 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: updated,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (updated) => {
+      queryClient.setQueryData<Record<string, string>>(workoutKeys.pinnedNotes(cacheUid), updated);
+      localStorage.setItem("pinned_notes", JSON.stringify(updated));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const savePinnedNote = async (exerciseId: string, note: string) => {
+    const updated = { ...pinnedNotes, [exerciseId]: note };
+    await savePinnedNoteMutation.mutateAsync(updated);
   };
 
   // Custom Exercise Creation
-  const createCustomExercise = async (name: string, category: string, bodyPart: string) => {
-    const newEx: Exercise = {
-      id: crypto.randomUUID(),
-      user_id: user ? user.uid : null,
-      name,
-      category,
-      body_part: bodyPart
-    };
-
-    setExercises(prev => [...prev, newEx]);
-
-    const savedEx = localStorage.getItem("custom_exercises");
-    const list = savedEx ? JSON.parse(savedEx) : [];
-    localStorage.setItem("custom_exercises", JSON.stringify([...list, newEx]));
-
-    if (user) {
+  const createCustomExerciseMutation = useMutation({
+    mutationFn: async (newEx: Exercise) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await setDoc(doc(db, "users", user.uid, "exercises", newEx.id), newEx);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "exercises",
             docId: newEx.id,
             action: "set",
             data: newEx,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1053,46 +838,47 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: newEx,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (newEx) => {
+      queryClient.setQueryData<Exercise[]>(workoutKeys.exercises(cacheUid), (prev) => [
+        ...(prev ?? exercises),
+        newEx,
+      ]);
+      const savedEx = localStorage.getItem("custom_exercises");
+      const list = savedEx ? JSON.parse(savedEx) : [];
+      localStorage.setItem("custom_exercises", JSON.stringify([...list, newEx]));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const createCustomExercise = async (name: string, category: string, bodyPart: string) => {
+    const newEx: Exercise = {
+      id: crypto.randomUUID(),
+      user_id: user ? user.uid : null,
+      name,
+      category,
+      body_part: bodyPart,
+    };
+    await createCustomExerciseMutation.mutateAsync(newEx);
   };
 
   // Custom Templates Creation
-  const createOrUpdateTemplate = async (template: Omit<WorkoutTemplate, "user_id">) => {
-    const fullTemplate: WorkoutTemplate = {
-      ...template,
-      user_id: user ? user.uid : null
-    };
-
-    setTemplates((prev) => {
-      const filtered = prev.filter(t => t.id !== fullTemplate.id);
-      return deduplicateTemplates([...filtered, fullTemplate]);
-    });
-
-    const savedTemps = localStorage.getItem("custom_templates");
-    const list = savedTemps ? JSON.parse(savedTemps) : [];
-    const filtered = list.filter((t: WorkoutTemplate) => t.id !== fullTemplate.id);
-    filtered.push(fullTemplate);
-    localStorage.setItem("custom_templates", JSON.stringify(deduplicateTemplates(filtered)));
-
-    if (user) {
+  const createOrUpdateTemplateMutation = useMutation({
+    mutationFn: async (fullTemplate: WorkoutTemplate) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await setDoc(doc(db, "users", user.uid, "templates", fullTemplate.id), fullTemplate);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "templates",
             docId: fullTemplate.id,
             action: "set",
             data: fullTemplate,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1101,36 +887,46 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: fullTemplate,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (fullTemplate) => {
+      queryClient.setQueryData<WorkoutTemplate[]>(workoutKeys.templates(cacheUid), (prev) => {
+        const current = prev ?? templates;
+        const filtered = current.filter((t) => t.id !== fullTemplate.id);
+        return deduplicateTemplates([...filtered, fullTemplate]);
+      });
+
+      const savedTemps = localStorage.getItem("custom_templates");
+      const list = savedTemps ? JSON.parse(savedTemps) : [];
+      const filtered = list.filter((t: WorkoutTemplate) => t.id !== fullTemplate.id);
+      filtered.push(fullTemplate);
+      localStorage.setItem("custom_templates", JSON.stringify(deduplicateTemplates(filtered)));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const createOrUpdateTemplate = async (template: Omit<WorkoutTemplate, "user_id">) => {
+    const fullTemplate: WorkoutTemplate = {
+      ...template,
+      user_id: user ? user.uid : null,
+    };
+    await createOrUpdateTemplateMutation.mutateAsync(fullTemplate);
   };
 
-  const deleteTemplate = async (templateId: string) => {
-    setTemplates(prev => prev.filter(t => t.id !== templateId));
-
-    const savedTemps = localStorage.getItem("custom_templates");
-    if (savedTemps) {
-      const list = JSON.parse(savedTemps) as WorkoutTemplate[];
-      localStorage.setItem("custom_templates", JSON.stringify(list.filter(t => t.id !== templateId)));
-    }
-
-    if (user) {
+  const deleteTemplateMutation = useMutation({
+    mutationFn: async (templateId: string) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await deleteDoc(doc(db, "users", user.uid, "templates", templateId));
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "templates",
             docId: templateId,
             action: "delete",
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1138,44 +934,45 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           docId: templateId,
           action: "delete",
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (templateId) => {
+      queryClient.setQueryData<WorkoutTemplate[]>(workoutKeys.templates(cacheUid), (prev) =>
+        (prev ?? templates).filter((t) => t.id !== templateId)
+      );
+
+      const savedTemps = localStorage.getItem("custom_templates");
+      if (savedTemps) {
+        const list = JSON.parse(savedTemps) as WorkoutTemplate[];
+        localStorage.setItem(
+          "custom_templates",
+          JSON.stringify(list.filter((t) => t.id !== templateId))
+        );
+      }
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const deleteTemplate = async (templateId: string) => {
+    await deleteTemplateMutation.mutateAsync(templateId);
   };
 
   // Body Measurements Tracker
-  const addMeasurement = async (type: string, value: number) => {
-    const newMeasure: BodyMeasurement = {
-      id: crypto.randomUUID(),
-      user_id: user ? user.uid : null,
-      measurement_type: type,
-      value,
-      measured_at: new Date().toISOString()
-    };
-
-    setMeasurements(prev => [newMeasure, ...prev]);
-
-    const savedMeasures = localStorage.getItem("measurements");
-    const list = savedMeasures ? JSON.parse(savedMeasures) : [];
-    localStorage.setItem("measurements", JSON.stringify([newMeasure, ...list]));
-
-    if (user) {
+  const addMeasurementMutation = useMutation({
+    mutationFn: async (newMeasure: BodyMeasurement) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await setDoc(doc(db, "users", user.uid, "body_measurements", newMeasure.id), newMeasure);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (err) {
+        } catch {
           addToSyncQueue({
             collection: "body_measurements",
             docId: newMeasure.id,
             action: "set",
             data: newMeasure,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1184,36 +981,46 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: newMeasure,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (newMeasure) => {
+      queryClient.setQueryData<BodyMeasurement[]>(workoutKeys.measurements(cacheUid), (prev) => [
+        newMeasure,
+        ...(prev ?? measurements),
+      ]);
+
+      const savedMeasures = localStorage.getItem("measurements");
+      const list = savedMeasures ? JSON.parse(savedMeasures) : [];
+      localStorage.setItem("measurements", JSON.stringify([newMeasure, ...list]));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const addMeasurement = async (type: string, value: number) => {
+    const newMeasure: BodyMeasurement = {
+      id: crypto.randomUUID(),
+      user_id: user ? user.uid : null,
+      measurement_type: type,
+      value,
+      measured_at: new Date().toISOString(),
+    };
+    await addMeasurementMutation.mutateAsync(newMeasure);
   };
 
-  const deleteMeasurement = async (id: string) => {
-    setMeasurements((prev) => prev.filter((m) => m.id !== id));
-
-    const savedMeasures = localStorage.getItem("measurements");
-    if (savedMeasures) {
-      const list = JSON.parse(savedMeasures) as BodyMeasurement[];
-      localStorage.setItem("measurements", JSON.stringify(list.filter(m => m.id !== id)));
-    }
-
-    if (user) {
+  const deleteMeasurementMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await deleteDoc(doc(db, "users", user.uid, "body_measurements", id));
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (error) {
+        } catch {
           addToSyncQueue({
             collection: "body_measurements",
             docId: id,
             action: "delete",
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1221,32 +1028,42 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           docId: id,
           action: "delete",
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (id) => {
+      queryClient.setQueryData<BodyMeasurement[]>(workoutKeys.measurements(cacheUid), (prev) =>
+        (prev ?? measurements).filter((m) => m.id !== id)
+      );
+
+      const savedMeasures = localStorage.getItem("measurements");
+      if (savedMeasures) {
+        const list = JSON.parse(savedMeasures) as BodyMeasurement[];
+        localStorage.setItem("measurements", JSON.stringify(list.filter((m) => m.id !== id)));
+      }
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const deleteMeasurement = async (id: string) => {
+    await deleteMeasurementMutation.mutateAsync(id);
   };
 
-  const updateProfile = async (newProfile: UserProfile) => {
-    setProfile(newProfile);
-    localStorage.setItem("profile", JSON.stringify(newProfile));
-
-    if (user) {
+  // Profile
+  const updateProfileMutation = useMutation({
+    mutationFn: async (newProfile: UserProfile) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await setDoc(doc(db, "users", user.uid), newProfile, { merge: true });
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (error) {
+        } catch {
           addToSyncQueue({
             collection: "users",
             docId: user.uid,
             action: "set",
             data: newProfile,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1255,80 +1072,87 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           action: "set",
           data: newProfile,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (newProfile) => {
+      queryClient.setQueryData<UserProfile>(workoutKeys.profile(cacheUid), newProfile);
+      localStorage.setItem("profile", JSON.stringify(newProfile));
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const updateProfile = async (newProfile: UserProfile) => {
+    await updateProfileMutation.mutateAsync(newProfile);
   };
 
-  const saveAssessment = async (assessmentData: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }) => {
-    const id = assessmentData.id || crypto.randomUUID();
-    const newAssessment: FitnessAssessment = {
-      ...assessmentData,
-      id,
-      user_id: user ? user.uid : null
-    };
-
-    setAssessments(prev => {
-      const filtered = prev.filter(a => a.id !== id);
-      const updated = [...filtered, newAssessment];
-      updated.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-      localStorage.setItem("assessments", JSON.stringify(updated));
-      return updated;
-    });
-
-    if (user) {
+  // Assessments
+  const saveAssessmentMutation = useMutation({
+    mutationFn: async (newAssessment: FitnessAssessment) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
-          await setDoc(doc(db, "users", user.uid, "assessments", id), newAssessment);
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (error) {
+          await setDoc(
+            doc(db, "users", user.uid, "assessments", newAssessment.id),
+            newAssessment
+          );
+        } catch {
           addToSyncQueue({
             collection: "assessments",
-            docId: id,
+            docId: newAssessment.id,
             action: "set",
             data: newAssessment,
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
           collection: "assessments",
-          docId: id,
+          docId: newAssessment.id,
           action: "set",
           data: newAssessment,
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (newAssessment) => {
+      queryClient.setQueryData<FitnessAssessment[]>(workoutKeys.assessments(cacheUid), (prev) => {
+        const current = prev ?? assessments;
+        const filtered = current.filter((a) => a.id !== newAssessment.id);
+        const updated = [...filtered, newAssessment];
+        updated.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+        localStorage.setItem("assessments", JSON.stringify(updated));
+        return updated;
+      });
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const saveAssessment = async (
+    assessmentData: Omit<FitnessAssessment, "id" | "user_id"> & { id?: string }
+  ) => {
+    const id = assessmentData.id || crypto.randomUUID();
+    const newAssessment: FitnessAssessment = {
+      ...assessmentData,
+      id,
+      user_id: user ? user.uid : null,
+    };
+    await saveAssessmentMutation.mutateAsync(newAssessment);
   };
 
-  const deleteAssessment = async (id: string) => {
-    setAssessments(prev => {
-      const updated = prev.filter(a => a.id !== id);
-      localStorage.setItem("assessments", JSON.stringify(updated));
-      return updated;
-    });
-
-    if (user) {
+  const deleteAssessmentMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!user) return;
       if (typeof navigator !== "undefined" && navigator.onLine) {
         try {
           await deleteDoc(doc(db, "users", user.uid, "assessments", id));
-          const count = getPendingSyncCount();
-          setPendingSyncCount(count);
-          setSyncStatus(count === 0 ? "synced" : "pending");
-        } catch (error) {
+        } catch {
           addToSyncQueue({
             collection: "assessments",
             docId: id,
             action: "delete",
           });
-          setPendingSyncCount(getPendingSyncCount());
-          setSyncStatus("pending");
         }
       } else {
         addToSyncQueue({
@@ -1336,10 +1160,22 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
           docId: id,
           action: "delete",
         });
-        setPendingSyncCount(getPendingSyncCount());
-        setSyncStatus("offline");
       }
-    }
+    },
+    onMutate: (id) => {
+      queryClient.setQueryData<FitnessAssessment[]>(workoutKeys.assessments(cacheUid), (prev) => {
+        const updated = (prev ?? assessments).filter((a) => a.id !== id);
+        localStorage.setItem("assessments", JSON.stringify(updated));
+        return updated;
+      });
+    },
+    onSettled: () => {
+      setPendingSyncCount(getPendingSyncCount());
+    },
+  });
+
+  const deleteAssessment = async (id: string) => {
+    await deleteAssessmentMutation.mutateAsync(id);
   };
 
   return (
@@ -1389,7 +1225,7 @@ export const WorkoutProvider: React.FC<{ children: React.ReactNode }> = ({ child
         isOnline,
         syncStatus,
         pendingSyncCount,
-        triggerSync
+        triggerSync,
       }}
     >
       {children}

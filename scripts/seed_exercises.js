@@ -57,7 +57,7 @@ async function run() {
   authClient.setCredentials({ access_token: token });
 
   const db = new Firestore({
-    projectId: 'simplegym-c41dd',
+    projectId: 'lift-log-500815',
     authClient: authClient
   });
 
@@ -70,40 +70,40 @@ async function run() {
     const cleanBodyPart = mapBodyPart(ex.bodyPartRaw);
     const cleanCategory = mapCategory(cleanName, cleanBodyPart);
     const slug = getSlug(cleanName);
-    
+
     // We only crop if the icon file doesn't exist yet (to avoid double crops for duplicates across screenshots)
     const iconFileName = `${slug}.png`;
     const iconPath = path.join(outputIconsDir, iconFileName);
     const iconUrl = `/exercise-icons/${iconFileName}`;
-    
+
     // Perform cropping if not already done
     if (!fs.existsSync(iconPath)) {
       try {
         const imagePath = path.join(exercisesDir, ex.filename);
-        
+
         // Cache height
         if (!imageCache[ex.filename]) {
           const meta = await sharp(imagePath).metadata();
           imageCache[ex.filename] = meta.height || 2868;
         }
-        
+
         const imgHeight = imageCache[ex.filename];
         const yRowCenter = (ex.y_name + ex.y_cat) / 2;
         const yRowCenterPixel = Math.round((1.0 - yRowCenter) * imgHeight);
-        
+
         // Crop width 160, height 150 centered at yRowCenterPixel
         // top starts 75px above center
         const top = yRowCenterPixel - 75;
-        
+
         await sharp(imagePath)
           .extract({ left: 40, top: top, width: 160, height: 150 })
           .toFile(iconPath);
-          
+
       } catch (err) {
         console.error(`Failed to crop icon for "${cleanName}":`, err.message);
       }
     }
-    
+
     // Add to Firestore seeding batch
     const docRef = db.collection('exercises').doc(slug);
     batch.set(docRef, {
@@ -114,7 +114,7 @@ async function run() {
       body_part: cleanBodyPart,
       icon_url: iconUrl
     });
-    
+
     seededCount++;
     if (seededCount % 100 === 0) {
       console.log(`Processed ${seededCount} exercises...`);

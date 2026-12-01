@@ -4,6 +4,7 @@ import React from "react";
 import { usePathname } from "next/navigation";
 import { WorkoutProvider, useWorkout } from "@/context/WorkoutContext";
 import { PWAInstallProvider } from "@/context/PWAInstallContext";
+import QueryProvider from "@/providers/QueryProvider";
 import RestTimerOverlay from "./RestTimerOverlay";
 import InstallPromptModal from "./InstallPromptModal";
 import { Dumbbell, History, Notebook, User2, Activity, WifiOff, RefreshCw } from "lucide-react";
@@ -97,11 +98,13 @@ function InnerAppLayout({ children }: { children: React.ReactNode }) {
 
 export default function AppClientLayout({ children }: { children: React.ReactNode }) {
   return (
-    <WorkoutProvider>
-      <PWAInstallProvider>
-        <InnerAppLayout>{children}</InnerAppLayout>
-      </PWAInstallProvider>
-    </WorkoutProvider>
+    <QueryProvider>
+      <WorkoutProvider>
+        <PWAInstallProvider>
+          <InnerAppLayout>{children}</InnerAppLayout>
+        </PWAInstallProvider>
+      </WorkoutProvider>
+    </QueryProvider>
   );
 }
 
